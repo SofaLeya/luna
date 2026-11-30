@@ -24,6 +24,12 @@ async function setup(page, { day = 1, prev = true } = {}) {
 }
 const ev = (page, js) => page.evaluate(js);
 async function openSettings(page) { await page.click('#set'); await expect(page.locator('.sheet')).toBeVisible(); }
+async function openSettingsSection(page, sec) {
+  await openSettings(page);
+  const card = page.locator(`.set-card[data-sec="${sec}"]`);
+  await card.locator(':scope > summary').click();
+  await expect(card).toHaveAttribute('open', '');
+}
 
 test('открывается без ошибок, первый запуск', async ({ page }) => {
   const errs = await setup(page, { day: 1 });
@@ -139,7 +145,7 @@ test('важные даты: прогноз пересекается с план
 
 test('перенос из "Мой календарь"', async ({ page }) => {
   await setup(page);
-  await openSettings(page);
+  await openSettingsSection(page, 'sync');
   await page.setInputFiles('#pcf', path.join(__dirname, 'fixtures', 'sample.pc'));
   await expect(page.locator('.toast')).toContainText('Перенесено: 5 месячных, 1 заметка');
   expect(await ev(page, `S.days['2026-09-24'].w`)).toBe(60);
@@ -154,8 +160,8 @@ test('копия данных текстом: выгрузка и загрузк
   await ev(page, `localStorage.clear()`); await page.reload();
   await expect(page.locator('#go')).toBeVisible();
   await page.click('#go');
-  await openSettings(page);
-  await page.click('details summary >> text=Вставить копию текстом');
+  await openSettingsSection(page, 'sync');
+  await page.click('.set-nested > summary');
   await page.fill('#imt', copy);
   await page.click('#imtb');
   expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('проверка');
@@ -163,7 +169,7 @@ test('копия данных текстом: выгрузка и загрузк
 
 test('код-пароль: поставить, неверный, верный', async ({ page }) => {
   await setup(page);
-  await openSettings(page);
+  await openSettingsSection(page, 'security');
   await page.click('#pinon');
   for (const d of '1234') await page.click(`.lock [data-k="${d}"]`);
   await expect(page.locator('.lock .ls')).toHaveText('повтори код');
@@ -194,7 +200,7 @@ test('режим без таблеток: своя длина цикла', async
 
 test('окно дня: средства, обезболивающее, свой симптом, поиск заметок', async ({ page }) => {
   await setup(page);
-  await openSettings(page);
+  await openSettingsSection(page, 'feel');
   await page.fill('#sya', 'Спина'); await page.click('#syb');
   await page.locator('.sheet-bg').click({ position: { x: 5, y: 5 } });
   await page.click('[data-tab=cal]');
@@ -297,7 +303,7 @@ test('apk: расписание уведомлений уходит в Android',
   expect(ids).toContain('b2026-11-22');      // за день до месячных (с 23.11)
   await page.click('[data-mark]');
   expect(await ev(page, 'window.__sched.map(x=>x.id)')).not.toContain('p2026-11-20');
-  await openSettings(page);
+  await openSettingsSection(page, 'notif');
   await page.uncheck('[data-nf=period]');
   expect(await ev(page, `window.__sched.some(x=>x.id[0]==='b')`)).toBeFalsy();
 });
