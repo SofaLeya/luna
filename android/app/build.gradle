@@ -38,6 +38,11 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    // AGP 8+ не генерирует BuildConfig по умолчанию; MainActivity читает VERSION_CODE.
+    buildFeatures {
+        buildConfig true
+    }
 }
 
 dependencies {
