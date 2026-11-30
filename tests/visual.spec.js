@@ -103,6 +103,7 @@ test('оформление сохраняется вместе с прежним
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('luna-v1')));
   const previous = await read();
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.locator('.set-card[data-sec="look"] > summary').click();
   await page.getByRole('button', { name: 'Оформление', exact: true }).click();
   await page.getByRole('button', { name: 'Розовый', exact: true }).click();
   await page.getByRole('button', { name: 'Звёздное небо', exact: true }).click();

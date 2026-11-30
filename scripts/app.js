@@ -14,8 +14,35 @@ let S=load();
 function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
 function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{})})}}catch(e){}return def()}
 function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{})})}
-function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Не получилось сохранить в браузере - сделай копию в настройках')}if(typeof nativeSchedule==='function')nativeSchedule()}
-function save(){saveLocal();if(typeof ydOn==='function'&&ydOn()){ydSet({chg:Date.now()});clearTimeout(YD.t);YD.t=setTimeout(ydSync,2500)}}
+let saveInd={st:'saved',msg:''};
+function saveIndPaint(){
+  const el=document.getElementById('saveind');if(!el)return;
+  el.dataset.st=saveInd.st;
+  if(saveInd.st==='saving')el.innerHTML='Сохранение…';
+  else if(saveInd.st==='err')el.innerHTML=esc(saveInd.msg||'Ошибка сохранения');
+  else el.innerHTML=`${icon('check')} Сохранено`;
+}
+function saveIndSet(st,msg){saveInd={st,msg:msg||''};saveIndPaint()}
+function saveLocal(){
+  try{
+    localStorage.setItem(KEY,JSON.stringify(S));
+    if(typeof nativeSchedule==='function')nativeSchedule();
+    return true;
+  }catch(e){
+    toast('Не получилось сохранить в браузере - сделай копию в настройках');
+    saveIndSet('err','Не сохранилось');
+    return false;
+  }
+}
+function save(opts){
+  saveIndSet('saving');
+  const ok=saveLocal();
+  if(!ok)return false;
+  if(typeof ydOn==='function'&&ydOn()){ydSet({chg:Date.now()});clearTimeout(YD.t);YD.t=setTimeout(ydSync,2500)}
+  saveIndSet('saved');
+  if(opts&&opts.undo)toast(opts.msg||'Сохранено',opts.undo);
+  return true;
+}
 
 /* ---------- даты ---------- */
 const pad=n=>String(n).padStart(2,'0');
@@ -735,50 +762,220 @@ function cycBlock(mode,c){
   h+=`<div class="${mode==='pill'?'':'hide'}" data-for="pill"><label class="f">Начинаются через ... после последней активной таблетки</label>${stepper('after',c.after,1,6,U.after(c.after))}</div>`;
   return h;
 }
-function openSettings(){
-  const p=P();const pi=packInfo(today());const c=Object.assign({},C());
-  const html=`<h2>Настройки</h2>
-  <div class="settings-links"><button class="btn" id="open-pets">${icon('heart')} Питомец ${icon('chevron')}</button><button class="btn" id="open-appearance">${icon('moon')} Оформление ${icon('chevron')}</button></div>
-  <div class="seg" id="mode"><button data-m="pill" class="${S.mode==='pill'?'on':''}">Пью КОК</button><button data-m="natural" class="${S.mode==='natural'?'on':''}">Без таблеток</button></div>
-  ${cycBlock(S.mode,c)}
-  <div id="pillset" class="${S.mode==='pill'?'':'hide'}">
-    <h4>Таблетки</h4>
-    <label class="f" for="pn">Название препарата</label><input id="pn" value="${esc(p.name)}">
-    <label class="f" for="ps">Схема приёма</label><select id="ps">${PRESETS.map(x=>`<option value="${x.id}" ${p.preset===x.id?'selected':''}>${x.name} - ${x.hint}</option>`).join('')}<option value="custom" ${p.preset==='custom'?'selected':''}>Своя</option></select>
-    <div id="cust" class="row ${p.preset==='custom'?'':'hide'}" style="margin-top:8px"><input id="ca" type="number" min="1" max="120" value="${p.active}" style="width:90px"> <span class="mut">активных +</span> <input id="ci" type="number" min="0" max="14" value="${p.inactive}" style="width:80px"> <select id="ct" style="width:auto"><option value="placebo" ${p.type==='placebo'?'selected':''}>плацебо</option><option value="break" ${p.type==='break'?'selected':''}>перерыв</option></select></div>
-    <label class="f" for="pt">Время приёма</label><input id="pt" type="time" value="${p.time}">
-    <label class="f" for="pd">Номер сегодняшней таблетки в пачке</label><input id="pd" type="number" min="1" max="${L()}" value="${pi?pi.day:1}">
-    <div class="dim sm" style="margin-top:4px">Если сбилось - поправь число, пачка пересчитается.</div>
-    <label class="f" for="pk">Пачек в запасе (необязательно)</label><input id="pk" type="number" min="0" max="50" value="${p.stock===null?'':p.stock}">
+function setRow(label,control){return `<div class="set-row"><span class="set-lab">${label}</span><div class="set-val">${control}</div></div>`}
+function setCard(id,glyph,title,hint,body){
+  return `<details class="set-card" data-sec="${id}"><summary><span class="set-ico">${icon(glyph)}</span><span class="set-text"><b>${title}</b><small data-hint="${id}">${esc(hint)}</small></span><span class="set-caret">${icon('down')}</span></summary><div class="set-body">${body}</div></details>`;
+}
+function stockHint(stock){return stock===null?'запас не учитываем':('запас '+stock+' '+plural(stock,'пачка','пачки','пачек'))}
+function cycleHint(){
+  const p=P(),pi=packInfo(today());
+  if(S.mode==='natural')return 'без таблеток · цикл '+C().len+' дн. · месячные '+C().dur+' дн.';
+  const sch=PRESETS.find(x=>x.id===p.preset);
+  return (p.name||'КОК')+' · '+(sch?sch.name:'своя схема')+(pi?' · сегодня №'+pi.day:'')+' · '+stockHint(p.stock);
+}
+function lookHint(){
+  const pet=S.pet&&S.pet!=='none'?((PETS[S.pet]||{}).n||S.pet):'без питомца';
+  const {accent,background}=appearance();
+  return pet+' · '+accent[1]+' · '+background[1];
+}
+function notifHint(){
+  if(!APP)return 'уведомления доступны в Android-приложении';
+  const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
+  const on=Object.values(N).filter(Boolean).length;
+  return on?'включено '+on+' из '+Object.keys(N).length:'выключены';
+}
+function feelHint(){const n=symList().length;return n+' '+plural(n,'симптом','симптома','симптомов')}
+function syncHint(){return ydOn()?(YD.st==='ok'?'Яндекс Диск · '+ydWhen():YD.st==='err'?'ошибка синхронизации':'Яндекс Диск'):'только на устройстве'}
+function securityHint(){return pinHash()?'код включён':'без кода-пароля'}
+function aboutHint(){return APP?('сборка '+(apkCur()||'?')):'PWA · подсказки и версия'}
+function confirmChange(title,text,onYes){
+  sheet(`<h2>${title}</h2><p class="mut sm" style="margin:0 0 14px">${text}</p><div class="row set-confirm"><button class="btn" id="cn">Отмена</button><button class="btn main" id="cy" style="width:auto;padding:11px 18px;font-size:15px">Подтвердить</button></div>`,(sh,close)=>{
+    sh.querySelector('#cn').onclick=close;
+    sh.querySelector('#cy').onclick=()=>{close();onYes()};
+  },{swipe:false});
+}
+function stockControl(stock){
+  if(stock===null)return `<button type="button" class="btn small" id="stock-on">Учитывать запас</button><input id="pk" type="hidden" value="">`;
+  return `<div class="stock-ctrl" role="group" aria-label="Пачек в запасе">
+    <button type="button" data-stock="-1" aria-label="Уменьшить запас">−</button>
+    <input id="pk" type="number" min="0" max="50" inputmode="numeric" value="${stock}" aria-label="Пачек в запасе">
+    <button type="button" data-stock="1" aria-label="Увеличить запас">+</button>
+    <button type="button" class="linkbtn stock-off" id="stock-off">не учитывать</button>
+  </div>`;
+}
+function settingsCycleBody(){
+  const p=P(),c=C(),pi=packInfo(today()),mode=S.mode;
+  const sch=PRESETS.map(x=>`<option value="${x.id}" ${p.preset===x.id?'selected':''}>${x.name}</option>`).join('')+`<option value="custom" ${p.preset==='custom'?'selected':''}>Своя</option>`;
+  return `<div class="seg" id="mode"><button type="button" data-m="pill" class="${mode==='pill'?'on':''}">Пью КОК</button><button type="button" data-m="natural" class="${mode==='natural'?'on':''}">Без таблеток</button></div>
+  <div data-for="natural" class="${mode==='natural'?'':'hide'}">
+    ${setRow('Длина цикла',stepper('len',c.len,18,45,U.len(c.len)))}
+    <label class="set-check"><input type="checkbox" id="cauto" ${c.auto?'checked':''}> Подстраивать по истории${natural().hist?' (сейчас '+natural().hist+')':''}</label>
   </div>
-  <h4>Синхронизация</h4><div id="ydbox">${ydBox()}</div>
-  ${notifBox()}
-  <h4>Мой список самочувствия</h4>
-  <div class="chips" id="syl"></div>
-  <div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="sya" aria-label="Название симптома" placeholder="Например, спина"><button class="btn small" id="syb">Добавить</button></div>
-  <h4>Код-пароль</h4><div id="pinbox"></div>
-  <h4>Перенос из "Мой календарь"</h4>
-  <div class="dim sm">Там: Настройки → Резервная копия и восстановление → сохранить копию на телефон. Потом выбери этот файл тут. Перенесутся месячные, заметки, вес и температура. То, что уже есть в Луне, не сотрётся.</div>
-  <div class="row" style="margin-top:8px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>
-  <h4>Копия данных</h4>
-  <div class="row"><button class="btn small" id="ex">Скачать копию</button><button class="btn small" id="exc">Скопировать копию</button><button class="btn small" id="im">Загрузить копию</button><input type="file" id="imf" accept=".json,application/json,text/plain" class="hide"></div>
-  <details style="margin-top:8px"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
-  <button class="linkbtn" id="settings-help">Подсказки по приложению</button>
-  <h4>&nbsp;</h4><button class="btn small danger" id="rs">Стереть всё</button>
-  <button class="btn main" id="ok" style="margin-top:18px">Сохранить</button>`;
+  <div data-for="pill" class="${mode==='pill'?'':'hide'} dim sm set-note">На КОК длину цикла задаёт схема пачки (${L()} дн.).</div>
+  ${setRow('Месячные длятся',stepper('dur',c.dur,1,10,U.dur(c.dur)))}
+  <div data-for="pill" class="${mode==='pill'?'':'hide'}">${setRow('Через … после активных',stepper('after',c.after,1,6,U.after(c.after)))}</div>
+  <div id="pillset" class="${mode==='pill'?'':'hide'}">
+    ${setRow('Препарат',`<input id="pn" value="${esc(p.name)}" aria-label="Название препарата">`)}
+    ${setRow('Схема',`<select id="ps" aria-label="Схема приёма">${sch}</select>`)}
+    <div id="cust" class="set-custom ${p.preset==='custom'?'':'hide'}"><input id="ca" type="number" min="1" max="120" value="${p.active}" aria-label="Активных дней"><span class="mut">+</span><input id="ci" type="number" min="0" max="14" value="${p.inactive}" aria-label="Дней перерыва"><select id="ct" aria-label="Тип перерыва"><option value="placebo" ${p.type==='placebo'?'selected':''}>плацебо</option><option value="break" ${p.type==='break'?'selected':''}>перерыв</option></select></div>
+    ${setRow('Время',`<input id="pt" type="time" value="${p.time}" aria-label="Время приёма">`)}
+    ${setRow('Сегодня №',`<input id="pd" type="number" min="1" max="${L()}" value="${pi?pi.day:1}" aria-label="Номер сегодняшней таблетки">`)}
+    <div class="dim sm set-note">Смена номера пересчитает пачку — спросим подтверждение.</div>
+    ${setRow('Пачек в запасе',`<div id="stockbox">${stockControl(p.stock)}</div>`)}
+  </div>`;
+}
+function openSettings(){
+  const html=`<div class="settings-head"><h2 id="settings-title">Настройки</h2><div class="save-ind" id="saveind" data-st="saved" aria-live="polite">${icon('check')} Сохранено</div></div>
+  <div class="settings-acc" id="setacc">
+    ${setCard('cycle','pill','Цикл и таблетки',cycleHint(),settingsCycleBody())}
+    ${setCard('look','moon','Оформление и питомец',lookHint(),`<div class="settings-links"><button class="btn" id="open-pets">${icon('heart')} Питомец ${icon('chevron')}</button><button class="btn" id="open-appearance">${icon('moon')} Оформление ${icon('chevron')}</button></div>`)}
+    ${setCard('notif','bell','Уведомления',notifHint(),APP?notifControls():`<p class="dim sm" style="margin:0">В браузере Луна не будит телефон. Настоящие уведомления есть в Android-приложении.</p>`)}
+    ${setCard('feel','care','Самочувствие',feelHint(),`<div class="chips" id="syl"></div><div class="row set-add-sym"><input id="sya" aria-label="Название симптома" placeholder="Например, спина"><button class="btn small" id="syb">Добавить</button></div>`)}
+    ${setCard('sync','cloud','Синхронизация и копии',syncHint(),`<div id="ydbox">${ydBox()}</div>
+      <h4>Копия данных</h4>
+      <div class="row"><button class="btn small" id="ex">Скачать копию</button><button class="btn small" id="exc">Скопировать копию</button><button class="btn small" id="im">Загрузить копию</button><input type="file" id="imf" accept=".json,application/json,text/plain" class="hide"></div>
+      <details class="set-nested"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
+      <h4>Перенос из «Мой календарь»</h4>
+      <div class="dim sm">Там: Настройки → Резервная копия → сохранить на телефон. То, что уже есть в Луне, не сотрётся.</div>
+      <div class="row" style="margin-top:6px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>`)}
+    ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div><button class="btn small danger" id="rs" style="margin-top:12px">Стереть всё</button>`)}
+    ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Данные хранятся на устройстве. Медицинских выводов приложение не делает.</p>'}`)}
+  </div>`;
   sheet(html,(sh,close)=>{
-    let mode=S.mode;
-    bindSteppers(sh,c,U);
-    sh.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;sh.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));sh.querySelector('#pillset').classList.toggle('hide',mode!=='pill');sh.querySelectorAll('[data-for]').forEach(x=>x.classList.toggle('hide',x.dataset.for!==mode))});
-    sh.querySelector('#ps').onchange=e=>sh.querySelector('#cust').classList.toggle('hide',e.target.value!=='custom');
+    sh.classList.add('settings-sheet');
+    saveIndSet('saved');
+    const hint=(id,text)=>{const el=sh.querySelector(`[data-hint="${id}"]`);if(el)el.textContent=text};
+    const refreshHints=()=>{hint('cycle',cycleHint());hint('look',lookHint());hint('notif',notifHint());hint('feel',feelHint());hint('sync',syncHint());hint('security',securityHint());hint('about',aboutHint())};
+    const persist=(opts)=>{const ok=save(opts);refreshHints();return ok};
+    const snapPacks=()=>JSON.stringify({packs:[...P().packs],skip:{...(P().skip||{})},stock:P().stock,preset:P().preset,active:P().active,inactive:P().inactive,type:P().type});
+
+    sh.querySelectorAll('.set-card').forEach(card=>{
+      card.addEventListener('toggle',()=>{
+        if(!card.open)return;
+        sh.querySelectorAll('.set-card').forEach(other=>{if(other!==card)other.open=false});
+      });
+    });
+
+    const syncModeUi=()=>{
+      const mode=S.mode;
+      sh.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x.dataset.m===mode));
+      sh.querySelector('#pillset')?.classList.toggle('hide',mode!=='pill');
+      sh.querySelectorAll('[data-for]').forEach(x=>x.classList.toggle('hide',x.dataset.for!==mode));
+    };
+    sh.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{
+      const next=b.dataset.m;if(next===S.mode)return;
+      confirmChange('Сменить режим?',next==='pill'?'Включим учёт таблеток и схему пачки. Прогноз перестроится.':'Уберём схему КОК с главного экрана. История дней сохранится.',()=>{
+        S.mode=next;
+        if(next==='pill'&&!P().packs.length){const day=Math.min(L(),Math.max(1,+(sh.querySelector('#pd')?.value||1)));P().packs=[add(today(),-(day-1))]}
+        persist({msg:'Режим сохранён',undo:(()=>{const prev=next==='pill'?'natural':'pill';return()=>{S.mode=prev;persist();syncModeUi();refreshHints()}})()});
+        syncModeUi();
+      });
+    });
+
+    const bindCycSteppers=()=>{
+      sh.querySelectorAll('.set-body .step').forEach(st=>{
+        st.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{
+          const id=st.dataset.id,prev=C()[id];
+          C()[id]=Math.min(+st.dataset.max,Math.max(+st.dataset.min,C()[id]+ +b.dataset.d));
+          st.querySelector('b').textContent=C()[id];
+          if(U[id])st.querySelector('span').textContent=U[id](C()[id]);
+          persist({msg:'Сохранено',undo:()=>{C()[id]=prev;persist();const cur=sh.querySelector(`.step[data-id="${id}"]`);if(cur){cur.querySelector('b').textContent=prev;if(U[id])cur.querySelector('span').textContent=U[id](prev)}}});
+        });
+      });
+    };
+    bindCycSteppers();
+    const cauto=sh.querySelector('#cauto');
+    if(cauto)cauto.onchange=()=>{const prev=C().auto;C().auto=cauto.checked;persist({msg:'Сохранено',undo:()=>{C().auto=prev;cauto.checked=prev;persist()}})};
+
+    const pn=sh.querySelector('#pn'),pt=sh.querySelector('#pt');
+    if(pn){const commit=()=>{const prev=P().name;const next=pn.value.trim()||'КОК';if(next===prev)return;P().name=next;persist({msg:'Название сохранено',undo:()=>{P().name=prev;pn.value=prev;persist()}})};pn.addEventListener('change',commit);pn.addEventListener('blur',commit)}
+    if(pt){const commit=()=>{const prev=P().time;const next=pt.value||'21:00';if(next===prev)return;P().time=next;persist({msg:'Время сохранено',undo:()=>{P().time=prev;pt.value=prev;persist()}})};pt.addEventListener('change',commit)}
+
+    const applyScheme=(pr)=>{
+      P().preset=pr;
+      if(pr==='custom'){P().active=Math.max(1,+(sh.querySelector('#ca').value)||21);P().inactive=Math.max(0,+(sh.querySelector('#ci').value)||0);P().type=sh.querySelector('#ct').value}
+      else{const x=PRESETS.find(z=>z.id===pr);P().active=x.active;P().inactive=x.inactive;P().type=x.type}
+      const pd=sh.querySelector('#pd');if(pd)pd.max=L();
+    };
+    const ps=sh.querySelector('#ps');
+    if(ps){
+      let locked=ps.value;
+      ps.onchange=()=>{
+        const next=ps.value;if(next===locked){sh.querySelector('#cust').classList.toggle('hide',next!=='custom');return}
+        ps.value=locked;
+        confirmChange('Изменить схему?', 'Схема влияет на календарь активных дней и прогноз месячных. Пачка не сдвинется, если не менять номер таблетки.',()=>{
+          const before=snapPacks();
+          applyScheme(next);locked=next;ps.value=next;sh.querySelector('#cust').classList.toggle('hide',next!=='custom');
+          persist({msg:'Схема сохранена',undo:()=>{const o=JSON.parse(before);Object.assign(P(),o);P().skip=o.skip;locked=P().preset;ps.value=locked;sh.querySelector('#cust').classList.toggle('hide',locked!=='custom');if(sh.querySelector('#ca')){sh.querySelector('#ca').value=P().active;sh.querySelector('#ci').value=P().inactive;sh.querySelector('#ct').value=P().type}persist()}});
+        });
+      };
+    }
+    ['ca','ci','ct'].forEach(id=>{
+      const el=sh.querySelector('#'+id);if(!el)return;
+      el.onchange=()=>{
+        if(P().preset!=='custom')return;
+        confirmChange('Изменить свою схему?','Это влияет на длину пачки и календарь.',()=>{
+          const before=snapPacks();applyScheme('custom');persist({msg:'Схема сохранена',undo:()=>{const o=JSON.parse(before);Object.assign(P(),o);P().skip=o.skip;sh.querySelector('#ca').value=P().active;sh.querySelector('#ci').value=P().inactive;sh.querySelector('#ct').value=P().type;persist()}});
+        });
+      };
+    });
+
+    const pd=sh.querySelector('#pd');
+    if(pd){
+      const shown=()=>String(packInfo(today())?.day||1);
+      pd.value=shown();
+      const revert=()=>{pd.value=shown()};
+      const commitDay=()=>{
+        const day=Math.min(L(),Math.max(1,+pd.value||1));
+        const cur=packInfo(today());
+        if(cur&&cur.day===day){pd.value=day;return}
+        confirmChange('Пересчитать пачку?','Начало текущей пачки сдвинется так, чтобы сегодня была таблетка №'+day+'. Остальные настройки не изменятся.',()=>{
+          const before=snapPacks();
+          const st=add(today(),-(day-1));P().packs=P().packs.filter(x=>x<st);P().packs.push(st);
+          pd.value=day;
+          persist({msg:'Пачка обновлена',undo:()=>{const o=JSON.parse(before);P().packs=o.packs;P().skip=o.skip;pd.value=shown();persist()}});
+        });
+        revert();
+      };
+      pd.addEventListener('change',commitDay);
+    }
+
+    const bindStock=()=>{
+      const box=sh.querySelector('#stockbox');if(!box)return;
+      const paint=()=>{box.innerHTML=stockControl(P().stock);wire()};
+      const wire=()=>{
+        const on=box.querySelector('#stock-on');
+        if(on)on.onclick=()=>{const prev=P().stock;P().stock=1;persist({msg:'Учёт запаса включён',undo:()=>{P().stock=prev;persist();paint()}});paint();return};
+        const off=box.querySelector('#stock-off');
+        if(off)off.onclick=()=>{const prev=P().stock;P().stock=null;persist({msg:'Учёт запаса выключен',undo:()=>{P().stock=prev;persist();paint()}});paint();return};
+        box.querySelectorAll('[data-stock]').forEach(b=>b.onclick=()=>{
+          const prev=P().stock;if(prev===null)return;
+          P().stock=Math.min(50,Math.max(0,prev+ +b.dataset.stock));
+          persist({msg:'Запас сохранён',undo:()=>{P().stock=prev;persist();paint()}});paint();
+        });
+        const inp=box.querySelector('#pk');
+        if(inp&&inp.type==='number'){
+          const commit=()=>{
+            const prev=P().stock;if(prev===null)return;
+            const next=Math.min(50,Math.max(0,+inp.value||0));
+            if(next===prev){inp.value=prev;return}
+            P().stock=next;persist({msg:'Запас сохранён',undo:()=>{P().stock=prev;persist();paint()}});paint();
+          };
+          inp.addEventListener('change',commit);inp.addEventListener('blur',commit);
+        }
+      };
+      wire();
+    };
+    bindStock();
+
     sh.querySelector('#ex').onclick=exportData;
     bindYdBox(sh);
     const sl=[...symList()];
-    const drawSy=()=>{sh.querySelector('#syl').innerHTML=sl.map((x,i)=>`<span class="chip">${esc(x)} <button data-sx="${i}" aria-label="Удалить симптом ${esc(x)}" style="color:var(--mut);margin-left:4px">✕</button></span>`).join('')||'<span class="dim sm">пусто</span>';
-      sh.querySelectorAll('[data-sx]').forEach(b=>b.onclick=()=>{sl.splice(+b.dataset.sx,1);S.symList=[...sl];saveLocal();save();drawSy()})};
+    const drawSy=()=>{sh.querySelector('#syl').innerHTML=sl.map((x,i)=>`<span class="chip">${esc(x)} <button type="button" data-sx="${i}" aria-label="Удалить симптом ${esc(x)}">✕</button></span>`).join('')||'<span class="dim sm">пусто</span>';
+      sh.querySelectorAll('[data-sx]').forEach(b=>b.onclick=()=>{const prev=[...sl];sl.splice(+b.dataset.sx,1);S.symList=[...sl];persist({msg:'Список обновлён',undo:()=>{sl.splice(0,sl.length,...prev);S.symList=[...sl];persist();drawSy()}});drawSy()});refreshHints()};
     drawSy();
-    const addSy=()=>{const v=sh.querySelector('#sya').value.trim();if(!v)return;if(!sl.includes(v))sl.push(v);S.symList=[...sl];save();sh.querySelector('#sya').value='';drawSy()};
-    sh.querySelector('#syb').onclick=addSy;sh.querySelector('#sya').onkeydown=e=>{if(e.key==='Enter')addSy()};
+    const addSy=()=>{const v=sh.querySelector('#sya').value.trim();if(!v)return;const prev=[...sl];if(!sl.includes(v))sl.push(v);S.symList=[...sl];persist({msg:'Симптом добавлен',undo:()=>{sl.splice(0,sl.length,...prev);S.symList=[...sl];persist();drawSy()}});sh.querySelector('#sya').value='';drawSy()};
+    sh.querySelector('#syb').onclick=addSy;sh.querySelector('#sya').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addSy()}};
     drawPinBox(sh);bindNotif(sh);
     sh.querySelector('#settings-help').onclick=()=>{close();openHelp()};
     sh.querySelector('#open-pets').onclick=()=>openDesign('pets',sh);
@@ -789,22 +986,8 @@ function openSettings(){
     sh.querySelector('#im').onclick=()=>sh.querySelector('#imf').click();
     sh.querySelector('#imf').onchange=e=>importData(e.target.files[0],close);
     sh.querySelector('#imtb').onclick=()=>loadText(sh.querySelector('#imt').value,close);
-    let rsArm=false;sh.querySelector('#rs').onclick=e=>{if(!rsArm){rsArm=true;e.target.textContent='Точно стереть всё? Нажми ещё раз';setTimeout(()=>{rsArm=false;e.target.textContent='Стереть всё'},4000);return}S=def();save();close()};
-    sh.querySelector('#ok').onclick=()=>{
-      S.mode=mode;c.auto=sh.querySelector('#cauto').checked;S.cyc=c;
-      if(mode==='pill'){
-        p.name=sh.querySelector('#pn').value.trim()||'КОК';
-        const pr=sh.querySelector('#ps').value;p.preset=pr;
-        if(pr==='custom'){p.active=Math.max(1,+sh.querySelector('#ca').value||21);p.inactive=Math.max(0,+sh.querySelector('#ci').value||0);p.type=sh.querySelector('#ct').value}
-        else{const x=PRESETS.find(z=>z.id===pr);p.active=x.active;p.inactive=x.inactive;p.type=x.type}
-        p.time=sh.querySelector('#pt').value||'21:00';
-        const day=Math.min(L(),Math.max(1,+sh.querySelector('#pd').value||1));
-        const cur=packInfo(today());
-        if(!cur||cur.day!==day){const st=add(today(),-(day-1));p.packs=p.packs.filter(x=>x<st);p.packs.push(st)}
-        const sv=sh.querySelector('#pk').value;p.stock=sv===''?null:Math.max(0,+sv);
-      }
-      save();close();toast('Сохранено');
-    };
+    let rsArm=false;sh.querySelector('#rs').onclick=e=>{if(!rsArm){rsArm=true;e.target.textContent='Точно стереть всё? Нажми ещё раз';setTimeout(()=>{rsArm=false;e.target.textContent='Стереть всё'},4000);return}S=def();persist();close()};
+    refreshHints();
   });
 }
 
@@ -872,20 +1055,32 @@ function nativeSchedule(){
   }
   try{AndroidApp.setSchedule(JSON.stringify(out))}catch(e){}
 }
-function notifBox(){
+function apkBlock(){
+  if(!APP)return '';
+  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<a class="btn small" href="${APKURL}" style="text-decoration:none">Скачать</a>`:''}</div>`;
+}
+function notifControls(){
   if(!APP)return '';
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
   let ok=true;try{ok=AndroidApp.notificationsAllowed()}catch(e){}
-  const cb=(k,txt)=>`<label class="row" style="gap:10px;margin-top:8px;font-size:15px;flex-wrap:nowrap"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''} style="width:20px;height:20px;flex:none"> ${txt}</label>`;
-  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<a class="btn small" href="${APKURL}" style="text-decoration:none">Скачать</a>`:''}</div>
-  <h4>🔔 Уведомления</h4>${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
-  ${S.mode==='pill'?cb('pill','Таблетка - в '+P().time+' (время меняется выше)')+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная: перерыв или отменить месячные?'):''}
+  const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
+  return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
+  ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная: перерыв или отменить?'):''}
   ${cb('period','За день до месячных')}
-  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только "Луна", без подробностей.</div>`;
+  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна».</div>`;
+}
+function notifBox(){
+  if(!APP)return '';
+  return `${apkBlock()}<h4>🔔 Уведомления</h4>${notifControls()}`;
 }
 function bindNotif(sh){
   const c=sh.querySelector('#apkchk');if(c)c.onclick=()=>apkCheck(true);
-  sh.querySelectorAll('[data-nf]').forEach(c=>c.onchange=()=>{S.notif=Object.assign({},S.notif||{},{[c.dataset.nf]:c.checked});save()});
+  sh.querySelectorAll('[data-nf]').forEach(c=>c.onchange=()=>{
+    const key=c.dataset.nf,prev=!!(S.notif||{})[key];
+    S.notif=Object.assign({},S.notif||{},{[key]:c.checked});
+    save({msg:'Уведомления сохранены',undo:()=>{S.notif=Object.assign({},S.notif||{},{[key]:prev});c.checked=prev;save()}});
+    const hint=sh.querySelector('[data-hint="notif"]');if(hint)hint.textContent=notifHint();
+  });
   const a=sh.querySelector('#nfask');if(a)a.onclick=()=>{try{AndroidApp.askNotifications()}catch(e){}toast('Подтверди в окне Android')};
 }
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
@@ -967,13 +1162,20 @@ async function ydSync(loud){
     if(meta&&meta.modified!==m.mod){
       const r=await ydDownload();if(!r||!r.data||!r.data.pill||!r.data.days)throw{code:'bad'};
       const mine=JSON.parse(JSON.stringify(S));
-      const merged=!S.setup?r.data:merge3(m.mod?ydBase():undefined,mine,r.data);
-      if(!m3eq(merged,mine)){S=fixS(merged);saveLocal();if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
-      ydSet({mod:meta.modified});ydBaseSet(r.data);
+      const pending=(m.chg||0)>(m.sent||0);
+      const staleCloud=pending&&(r.savedAt||0)<(m.chg||0);
+      let merged=!S.setup?r.data:merge3(m.mod?ydBase():undefined,mine,r.data);
+      // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
+      if(S.setup&&staleCloud){
+        for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact'])merged[k]=mine[k];
+      }
+      if(!m3eq(merged,mine)){S=fixS(merged);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
+      ydSet({mod:meta.modified});
       if(!m3eq(merged,r.data))await ydPush();
+      else ydBaseSet(merged);
     }else if(!meta||(m.chg||0)>(m.sent||0))await ydPush();
     ydSet({last:Date.now()});YD.st='ok';YD.msg='';if(loud)toast('Синхронизировано ✓');
-  }catch(e){YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):'нет связи с Яндексом';if(loud)toast('Не получилось: '+YD.msg)}
+  }catch(e){YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):'нет связи с Яндексом';if(loud)toast('Не получилось: '+YD.msg);if(document.getElementById('saveind'))saveIndSet('err',YD.msg||'Ошибка синхронизации')}
   YD.busy=false;ydBadge();if(YD.again){YD.again=false;ydSync()}
 }
 function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';const c=YD.st==='err'?'var(--bad)':YD.st==='wait'?'var(--warn)':'var(--ok)';return `<span style="color:${c}">☁︎</span>`}
