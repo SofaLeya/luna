@@ -233,15 +233,15 @@ function pillToday(pi,t,breakChoice){
       <small>${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}</small>
       <small>${rest?'Сегодня без таблетки':`По плану в ${P().time}`}${taken&&!rest?` · принято в ${new Date(taken.at).toTimeString().slice(0,5)}`:''}</small>
     </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила</button>`}</div>
-    ${disclosure('pill-details',typeof blisterGet==='function'&&blisterGet()?`О пачке · блистер ${blisterStats(pi).taken}/${blisterStats(pi).total}`:'О пачке',`
+    ${disclosure('pill-details','О пачке',`
       ${typeof blisterBlock==='function'?blisterBlock(pi,t):''}
-      <div class="ring-box">
-      <div class="ring">${ringSVG(pi)}<div class="c"><div class="big">${pi.day}</div><div class="of">день из ${pi.len}</div></div></div>
+      ${typeof blisterGet==='function'&&blisterGet()?'':`<div class="ring-box">
+      <div class="ring">${ringSVG(pi)}<div class="c"><div class="big">${pi.day}</div><div class="of">день из ${pi.len}</div></div></div>`}
       <div class="minis">
         <div><span>Последняя активная</span><b>${fmtShort(add(pi.start,P().active-1))}</b></div>
         <div><span>Следующая пачка</span><b>${fmtShort(add(pi.end,1))}</b></div>
         ${P().stock!==null?`<div><span>В запасе</span><b>${P().stock}</b></div>`:''}
-      </div>${breakChoice?'':skipBtn(pi,t)}</div>`, {open:S.compact===false,inline:true})}
+      </div>${breakChoice?'':skipBtn(pi,t)}`, {open:S.compact===false,inline:true})}
   </section>`;
 }
 
