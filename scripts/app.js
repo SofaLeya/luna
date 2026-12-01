@@ -759,8 +759,8 @@ function openHelp(which){
 function skipBtn(pi,t){
   if(P().inactive<1)return '';
   if(pi.skipped)return `<div class="skipnote">🚫 Месячные отменены: после ${pi.len}-й таблетки сразу новая пачка <button class="linkbtn" style="display:inline;margin:0 0 0 4px" data-unskip="${pi.start}">вернуть перерыв</button></div>`;
-  if(pi.active)return `<button class="btn full" data-skip="${pi.start}">🚫 Отменить месячные в этой пачке</button><div class="dim sm" style="text-align:center;margin-top:-6px">пропустить ${P().type==='placebo'?'плацебо':'перерыв'} и начать новую пачку ${fmt(add(pi.start,P().active))}</div>`;
-  return `<button class="btn full" data-skipnow>🚫 Отменить месячные - начать новую пачку сегодня</button>`;
+  if(pi.active)return `<div class="pack-skip"><button type="button" class="btn pack-skip-btn" data-skip="${pi.start}">🚫 Отменить месячные в этой пачке</button><div class="pack-skip-hint">пропустить ${P().type==='placebo'?'плацебо':'перерыв'} и начать новую пачку ${fmt(add(pi.start,P().active))}</div></div>`;
+  return `<div class="pack-skip"><button type="button" class="btn pack-skip-btn" data-skipnow>🚫 Отменить месячные — новая пачка сегодня</button></div>`;
 }
 function stepper(id,v,min,max,unit){return `<div class="step" data-id="${id}" data-min="${min}" data-max="${max}"><button type="button" data-d="-1">−</button><b>${v}</b><span class="mut">${unit}</span><button type="button" data-d="1">+</button></div>`}
 function bindSteppers(root,obj,units){root.querySelectorAll('.step').forEach(st=>st.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=st.dataset.id;obj[id]=Math.min(+st.dataset.max,Math.max(+st.dataset.min,obj[id]+ +b.dataset.d));st.querySelector('b').textContent=obj[id];if(units[id])st.querySelector('span').textContent=units[id](obj[id])}))}

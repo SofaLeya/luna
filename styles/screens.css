@@ -428,6 +428,25 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
 .pill-card .ring { width:113px; height:113px; }
 .pill-card .ring .big { font-size:31px; }
 .pill-card .minis { display:grid; grid-template-columns:repeat(auto-fit,minmax(70px,1fr)); }
+.pill-card .pack-skip {
+  margin:8px 0 4px; display:flex; flex-direction:column; gap:3px;
+}
+.pill-card .pack-skip-btn {
+  width:100%; min-height:34px; padding:6px 10px; border-radius:11px;
+  font-size:clamp(12px,3.3vw,13.5px); font-weight:700; line-height:1.25;
+  color:#ffc2d0; letter-spacing:.01em;
+  background:linear-gradient(165deg,#3d1a30,#2a1224 70%);
+  border:1px solid #c45a7a99;
+  box-shadow: inset 0 1px 0 #ff9fba22, 0 1px 4px #0004;
+}
+.pill-card .pack-skip-btn:active { transform:scale(.99); }
+.pill-card .pack-skip-hint {
+  margin:0; text-align:center; font-size:11px; line-height:1.3; color:var(--dim);
+}
+.pill-card .skipnote {
+  margin:8px 0 4px; padding:7px 10px; font-size:12.5px; border-radius:11px;
+  background:#2a1530; border:1px solid #5a2a5e;
+}
 
 /* --- Виртуальный блистер --- */
 .blister-wrap { margin:2px 0 6px; }
@@ -514,8 +533,15 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
   opacity:0; transform:scale(.2); filter:blur(1px);
 }
 .blister-cell.is-taken .blister-well {
-  background:radial-gradient(circle at 50% 55%, #1a100c, #0c0706 72%);
-  box-shadow: inset 0 3px 5px #000c, inset 0 -1px 0 #fff1;
+  background:
+    radial-gradient(circle at 48% 38%, #2f6b4f 0%, #1a4634 42%, #0c2a1f 78%, #071912 100%);
+  box-shadow:
+    inset 0 3px 6px #000c,
+    inset 0 -1px 1px #6aa88a33,
+    0 0 0 1px #245a4488;
+}
+.blister-cell.is-taken .blister-num {
+  color:#d7f3e6; background:#0d281fcc;
 }
 .blister-cell.is-today:not(.is-taken) {
   filter: drop-shadow(0 0 5px color-mix(in srgb, var(--rose) 75%, transparent));

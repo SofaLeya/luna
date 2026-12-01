@@ -156,6 +156,7 @@ test('фото Ярины: локальный анализ или ручная �
 
   const status = page.locator('.bphoto-status');
   await expect(status).toBeVisible({ timeout: 15000 });
+  await expect(status).toHaveAttribute('data-st', /^(ok|err)$/, { timeout: 20000 });
   const st = await status.getAttribute('data-st');
   if (st === 'ok') {
     await page.click('#bgo');
@@ -216,4 +217,46 @@ test('маленький экран: блистер без горизонтал�
   await page.locator('#blister-panel > summary').click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(page.locator('.blister-pack')).toBeVisible();
+});
+
+test('принятые таблетки тёмно-зелёные; кнопка отмены компактная', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await setup(page, 5);
+  await ev(page, `
+    S.taken = {};
+    const start = packInfo(today()).start;
+    for (let i = 0; i < 3; i++) S.taken[add(start, i)] = { at: '2026-11-10T12:00:00.000Z' };
+    S.blister = blisterFromCurrentScheme('template');
+    save(); render();
+  `);
+  await openPillDetails(page);
+  const panel = page.locator('#blister-panel');
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+
+  await expect(page.locator('.blister-cell.is-taken')).toHaveCount(3);
+  const green = await page.locator('.blister-cell.is-taken .blister-well').first().evaluate(el => {
+    const bg = getComputedStyle(el).backgroundImage;
+    const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  });
+  expect(green).toBeTruthy();
+  expect(green[1]).toBeGreaterThan(green[0]);
+  expect(green[1]).toBeGreaterThan(green[2]);
+
+  await expect(page.locator('.blister-cell:not(.is-taken) .blister-pill').first()).toBeVisible();
+  await expect(page.locator('.blister-cell.is-today:not(.is-taken)')).toHaveCount(1);
+
+  const skip = page.locator('.pack-skip-btn');
+  await expect(skip).toBeVisible();
+  const skipBox = await skip.boundingBox();
+  expect(skipBox.height).toBeLessThan(44);
+  expect(skipBox.height).toBeGreaterThan(28);
+
+  const hygiene = page.locator('.hygiene-home');
+  if (await hygiene.count()) {
+    const skipBottom = await page.locator('.pack-skip').evaluate(el => el.getBoundingClientRect().bottom);
+    const nextTop = await hygiene.evaluate(el => el.getBoundingClientRect().top);
+    expect(nextTop).toBeGreaterThanOrEqual(skipBottom - 1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });
