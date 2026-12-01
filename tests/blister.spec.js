@@ -217,6 +217,24 @@ test('маленький экран: блистер без горизонтал�
   await page.locator('#blister-panel > summary').click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(page.locator('.blister-pack')).toBeVisible();
+  const wd = await page.locator('.blister-wd').first().boundingBox();
+  expect(wd.height).toBeGreaterThanOrEqual(20);
+  const fs = await page.locator('.blister-wd').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  expect(fs).toBeGreaterThanOrEqual(10.5);
+});
+
+test('карточка препарата: компактная строка и подробности в подсказке', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await setup(page, 10);
+  await expect(page.locator('.pill-line > small')).toHaveText('Таблетка 10 из 28 · Активная');
+  await expect(page.locator('.pill-tip-pop')).toBeHidden();
+  await page.locator('.pill-tip summary').click();
+  await expect(page.locator('.pill-tip-pop')).toBeVisible();
+  await expect(page.locator('.pill-tip-pop')).toContainText('По плану в');
+  await page.getByRole('button', { name: 'Выпила', exact: true }).click();
+  await expect(page.locator('.pill-undo')).toBeVisible();
+  await page.locator('.pill-tip summary').click();
+  await expect(page.locator('.pill-tip-pop')).toContainText('принято в');
 });
 
 test('принятые таблетки тёмно-зелёные; отмена месячных видна без прокрутки', async ({ page }) => {

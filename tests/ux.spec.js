@@ -185,10 +185,14 @@ test('перерыв и плацебо различимы, а отметка д�
   await openLuna(page);
   const pill = page.locator('.pill-card');
   await expect(pill).toContainText('Таблетка 4 из 28 · Активная');
-  await expect(pill).toContainText('По плану в 21:00');
+  await expect(pill.locator('.pill-line > small')).toHaveText('Таблетка 4 из 28 · Активная');
+  await expect(pill.locator('.pill-tip-pop')).toBeHidden();
+  await pill.locator('.pill-tip summary').click();
+  await expect(pill.locator('.pill-tip-pop')).toContainText('По плану в 21:00');
   await expect(pill.locator(panel('pill-details'))).not.toHaveAttribute('open', '');
   await pill.getByRole('button', { name: 'Выпила', exact: true }).click();
-  await expect(pill).toContainText('принято в 14:00');
+  await pill.locator('.pill-tip summary').click();
+  await expect(pill.locator('.pill-tip-pop')).toContainText('принято в 14:00');
   await pill.getByRole('button', { name: /Снять отметку/ }).click();
   await expect(pill.getByRole('button', { name: 'Выпила', exact: true })).toBeVisible();
   // Shift the fixture pack start into its inactive phase, without passing through a scheme edit.
@@ -207,7 +211,8 @@ test('перерыв и плацебо различимы, а отметка д�
   });
   await page.reload();
   await expect(pill).toContainText('День схемы 24 из 28 · Перерыв');
-  await expect(pill).toContainText('Сегодня без таблетки');
+  await pill.locator('.pill-tip summary').click();
+  await expect(pill.locator('.pill-tip-pop')).toContainText('Сегодня без таблетки');
   await expect(pill.getByRole('button', { name: 'Выпила', exact: true })).toHaveCount(0);
 });
 
