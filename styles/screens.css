@@ -590,7 +590,10 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
 .blister-ways .btn { justify-content:flex-start; gap:8px; min-height:48px; }
 .blister-ways .btn small { font-weight:500; }
 .blister-ways .btn:disabled { opacity:.45; }
-.blister-edit .blister-pack { padding:6px; }
+.blister-edit { width:100%; min-width:0; }
+.blister-edit .blister-pack { padding:6px; width:100%; box-sizing:border-box; }
+.blister-edit .blister-grid { width:100%; }
+#bcustom { min-width:0; width:100%; }
 .bphoto-stage { margin-top:10px; }
 .bphoto-status {
   border-radius:12px; padding:10px 12px; font-size:14px; margin-bottom:8px;
