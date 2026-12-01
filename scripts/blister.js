@@ -358,12 +358,23 @@ function openBlisterCustom(seed) {
   }));
   const draw = (sh) => {
     const body = sh.querySelector('#bcustom');
-    body.innerHTML = `<p class="dim sm">${slots.length} ячеек по схеме ${P().active}+${P().inactive}. Число и типы не меняются здесь.</p>
+    // Та же упаковка/сетка, что у основного блистера: без .blister-grid ячейки схлопываются.
+    const cells = slots.map((s, i) => {
+      const style = s.role === 'break' ? '' : `--pill:${s.color}`;
+      return `<button type="button" class="blister-cell role-${s.role}" data-i="${i}" style="${style}" aria-label="Ячейка ${i + 1}">
+        <span class="blister-well" aria-hidden="true"></span>
+        <span class="blister-pill" aria-hidden="true"></span>
+        <span class="blister-num">${i + 1}</span>
+      </button>`;
+    }).join('');
+    body.innerHTML = `<p class="dim sm">${slots.length} ячеек по схеме ${P().active}+${P().inactive}. Здесь меняются только цвета и столбцы — не тип и не число таблеток.</p>
       <div class="set-row"><span class="set-lab">Столбцов</span><div class="set-val"><div class="step" data-id="bcols" data-min="5" data-max="10"><button type="button" data-d="-1">−</button><b>${cols}</b><span class="mut"></span><button type="button" data-d="1">+</button></div></div></div>
-      <p class="dim sm">Нажмите ячейку, чтобы сменить цвет (активные / плацебо).</p>
-      <div class="blister blister-full blister-edit" style="--blister-cols:${cols}">${slots.map((s, i) =>
-        `<button type="button" class="blister-cell role-${s.role}" data-i="${i}" style="--pill:${s.color}"><span class="blister-well"></span><span class="blister-pill"></span><span class="blister-num">${i + 1}</span></button>`
-      ).join('')}</div>
+      <p class="dim sm">Нажмите ячейку, чтобы сменить визуальный цвет (роль active/placebo/break не меняется).</p>
+      <div class="blister blister-full blister-edit" style="--blister-cols:${cols}" role="group" aria-label="Превью блистера">
+        <div class="blister-pack">
+          <div class="blister-grid">${cells}</div>
+        </div>
+      </div>
       <button type="button" class="btn main" id="bok" style="margin-top:12px">Далее</button>`;
     body.querySelector('.step[data-id="bcols"]').querySelectorAll('[data-d]').forEach(btn => {
       btn.onclick = () => { cols = Math.min(10, Math.max(5, cols + +btn.dataset.d)); draw(sh); };
@@ -385,6 +396,7 @@ function openBlisterCustom(seed) {
         toast('Схема приёма не должна меняться при правке вида');
         return;
       }
+      // Роли слотов уже из схемы; сохраняем только цвета/столбцы.
       const next = blisterNormalize({ on: true, cols, slots, source: 'custom', archive: blisterArchiveCurrent('ручная') });
       sh.closest('.sheet-bg')?.querySelector('.sheet-close')?.click();
       finishBlisterCreate(next, { suggestedEmpty: [] });

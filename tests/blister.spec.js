@@ -333,3 +333,75 @@ test('отмена перерыва 24+4: excluded и счётчик актив�
     q && q.day === 1 && q.start === k
   `)).toBeTruthy();
 });
+
+async function openCustomEditor(page) {
+  await openPillDetails(page);
+  await page.click('#blister-setup');
+  await page.click('[data-bw="custom"]');
+  await expect(page.locator('#bcustom .blister-grid .blister-cell')).toHaveCount(28);
+}
+
+async function assertCustomGridLayout(page, cols = 7) {
+  const grid = page.locator('#bcustom .blister-grid');
+  await expect(grid).toBeVisible();
+  const cells = page.locator('#bcustom .blister-grid .blister-cell');
+  await expect(cells).toHaveCount(28);
+  const metrics = await cells.evaluateAll((els, expectedCols) => {
+    const boxes = els.map(el => {
+      const r = el.getBoundingClientRect();
+      return { w: r.width, h: r.height, x: r.x, y: r.y, top: r.top, left: r.left };
+    });
+    const first = boxes[0];
+    const second = boxes[1];
+    const last = boxes[boxes.length - 1];
+    const minW = Math.min(...boxes.map(b => b.w));
+    const minH = Math.min(...boxes.map(b => b.h));
+    const rows = new Set(boxes.map(b => Math.round(b.y))).size;
+    const sameRow = boxes.filter(b => Math.abs(b.y - first.y) < 2).length;
+    return {
+      minW, minH,
+      firstW: first.w, firstH: first.h,
+      lastW: last.w, lastH: last.h,
+      gapX: second ? second.x - first.x : 0,
+      rows, sameRow,
+      expectedCols,
+      collapsed: boxes.every(b => Math.abs(b.x - first.x) < 1 && Math.abs(b.y - first.y) < 1),
+    };
+  }, cols);
+  expect(metrics.collapsed).toBeFalsy();
+  expect(metrics.minW).toBeGreaterThan(18);
+  expect(metrics.minH).toBeGreaterThan(18);
+  expect(metrics.firstW).toBeGreaterThan(18);
+  expect(metrics.lastW).toBeGreaterThan(18);
+  expect(Math.abs(metrics.firstW - metrics.firstH)).toBeLessThan(4);
+  expect(metrics.sameRow).toBe(cols);
+  expect(metrics.rows).toBeGreaterThanOrEqual(Math.ceil(28 / cols));
+  expect(metrics.gapX).toBeGreaterThan(metrics.firstW * 0.7);
+  return metrics;
+}
+
+for (const width of [320, 360, 393, 430]) {
+  test(`цвета и сетка: полноценное превью на ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await setup(page, 5);
+    const medical = await ev(page, 'blisterSnapMedical()');
+    await openCustomEditor(page);
+    await assertCustomGridLayout(page, 7);
+
+    // Смена столбцов перестраивает сетку
+    await page.locator('#bcustom .step[data-id="bcols"] [data-d="1"]').click();
+    await expect(page.locator('#bcustom .step[data-id="bcols"] b')).toHaveText('8');
+    await assertCustomGridLayout(page, 8);
+
+    // Смена цвета не меняет роль и схему
+    const beforeColor = await page.locator('#bcustom [data-i="0"]').evaluate(el => getComputedStyle(el).getPropertyValue('--pill').trim());
+    const beforeRole = await page.locator('#bcustom [data-i="0"]').getAttribute('class');
+    await page.locator('#bcustom [data-i="0"]').click();
+    const afterColor = await page.locator('#bcustom [data-i="0"]').evaluate(el => getComputedStyle(el).getPropertyValue('--pill').trim());
+    const afterRole = await page.locator('#bcustom [data-i="0"]').getAttribute('class');
+    expect(afterColor).not.toBe(beforeColor);
+    expect(afterRole).toBe(beforeRole);
+    expect(await ev(page, 'blisterSnapMedical()')).toBe(medical);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+  });
+}
