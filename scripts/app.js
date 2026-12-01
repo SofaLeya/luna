@@ -12,8 +12,8 @@ const PRESETS=[
 ];
 let S=load();
 function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
-function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{})})}}catch(e){}return def()}
-function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{})})}
+function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}}catch(e){}return def()}
+function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let saveInd={st:'saved',msg:''};
 function saveIndPaint(){
   const el=document.getElementById('saveind');if(!el)return;
@@ -219,7 +219,7 @@ function todayView(){
       const nxt=P().type==='placebo'?'плацебо':'перерыв';
       h+=`<div class="alert info"><b>${pi.day===P().active?'Сегодня':'Завтра'} последняя активная таблетка</b>Потом ${nxt} и месячные. Делаем перерыв или отменяем месячные?<div class="row"><button class="btn small" data-brk="${pi.start}">Делаю перерыв</button><button class="btn small" data-skip="${pi.start}">🚫 Отменить месячные</button></div></div>`;
     }
-    return dashboard(t,pillToday(pi,t,breakChoice),h+apkNote()+softAlerts(t));
+    return dashboard(t,pillToday(pi,t,breakChoice),h+(typeof blisterMaybeOfferNewPack==='function'?blisterMaybeOfferNewPack(pi,t):'')+apkNote()+softAlerts(t));
   }
   return dashboard(t,'',apkNote()+softAlerts(t));
 }
@@ -233,7 +233,9 @@ function pillToday(pi,t,breakChoice){
       <small>${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}</small>
       <small>${rest?'Сегодня без таблетки':`По плану в ${P().time}`}${taken&&!rest?` · принято в ${new Date(taken.at).toTimeString().slice(0,5)}`:''}</small>
     </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила</button>`}</div>
-    ${disclosure('pill-details','О пачке',`<div class="ring-box">
+    ${disclosure('pill-details',typeof blisterGet==='function'&&blisterGet()?`О пачке · блистер ${blisterStats(pi).taken}/${blisterStats(pi).total}`:'О пачке',`
+      ${typeof blisterBlock==='function'?blisterBlock(pi,t):''}
+      <div class="ring-box">
       <div class="ring">${ringSVG(pi)}<div class="c"><div class="big">${pi.day}</div><div class="of">день из ${pi.len}</div></div></div>
       <div class="minis">
         <div><span>Последняя активная</span><b>${fmtShort(add(pi.start,P().active-1))}</b></div>
@@ -505,6 +507,9 @@ function bindView(){
   for(const [id, action] of Object.entries(actions)){const b=document.getElementById(id);if(b)b.onclick=action;}
   document.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>markPill(b.dataset.mark));
   document.querySelectorAll('[data-unmark]').forEach(b=>b.onclick=()=>{const k=b.dataset.unmark,old=S.taken[k];delete S.taken[k];save();render();toast('Отметка снята',()=>{S.taken[k]=old;save();render()})});
+  if(typeof bindBlister==='function')bindBlister(document);
+  const blisterNext=document.getElementById('blister-next');
+  if(blisterNext)blisterNext.onclick=()=>confirmBlisterNewPack();
   document.querySelectorAll('[data-help]').forEach(b=>b.onclick=()=>openHelp(b.dataset.help));
   document.querySelectorAll('[data-home-pads]').forEach(b=>b.onclick=()=>{const k=today(),record=S.days[k]||{},before=record.pads||0,next=Math.max(0,Math.min(30,before+Number(b.dataset.homePads)));if(next===before)return;S.days[k]=record;record.pads=next;clean(k);save();document.querySelectorAll('[data-home-pads-count]').forEach(el=>el.textContent=String(next));});
   document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>openDay(b.dataset.day));
@@ -569,8 +574,15 @@ function clean(k){
   if(!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
 }
 function markPill(k){
+  if(S.taken[k]){toast('Уже отмечено сегодня');return}
   S.taken[k]={at:new Date().toISOString()};save();
-  const lh=lateH(k);render();
+  const lh=lateH(k);
+  const cell=document.querySelector(`.blister-cell[data-blister-date="${k}"]`);
+  if(cell){
+    cell.classList.add('blister-pop','is-taken');
+    cell.classList.remove('is-action','is-today');
+    setTimeout(()=>render(),280);
+  }else render();
   if(packInfo(k)&&packInfo(k).active&&lh>=12)openHelp('miss');
   else toast('Отмечено ✓',()=>{delete S.taken[k];save();render()});
 }
@@ -896,6 +908,7 @@ function openSettings(){
       if(pr==='custom'){P().active=Math.max(1,+(sh.querySelector('#ca').value)||21);P().inactive=Math.max(0,+(sh.querySelector('#ci').value)||0);P().type=sh.querySelector('#ct').value}
       else{const x=PRESETS.find(z=>z.id===pr);P().active=x.active;P().inactive=x.inactive;P().type=x.type}
       const pd=sh.querySelector('#pd');if(pd)pd.max=L();
+      if(typeof blisterSyncToPillScheme==='function'&&blisterGet())blisterSyncToPillScheme('смена схемы');
     };
     const ps=sh.querySelector('#ps');
     if(ps){
@@ -1167,7 +1180,7 @@ async function ydSync(loud){
       let merged=!S.setup?r.data:merge3(m.mod?ydBase():undefined,mine,r.data);
       // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
       if(S.setup&&staleCloud){
-        for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact'])merged[k]=mine[k];
+        for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact','blister'])merged[k]=mine[k];
       }
       if(!m3eq(merged,mine)){S=fixS(merged);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
       ydSet({mod:meta.modified});
