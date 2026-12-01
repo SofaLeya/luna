@@ -233,6 +233,7 @@ function pillToday(pi,t,breakChoice){
       <small>${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}</small>
       <small>${rest?'Сегодня без таблетки':`По плану в ${P().time}`}${taken&&!rest?` · принято в ${new Date(taken.at).toTimeString().slice(0,5)}`:''}</small>
     </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила</button>`}</div>
+    ${breakChoice?'':packSkipCtrl(pi,t)}
     ${disclosure('pill-details','О пачке',`
       ${typeof blisterBlock==='function'?blisterBlock(pi,t):''}
       ${typeof blisterGet==='function'&&blisterGet()?'':`<div class="ring-box">
@@ -241,7 +242,7 @@ function pillToday(pi,t,breakChoice){
         <div><span>Последняя активная</span><b>${fmtShort(add(pi.start,P().active-1))}</b></div>
         <div><span>Следующая пачка</span><b>${fmtShort(add(pi.end,1))}</b></div>
         ${P().stock!==null?`<div><span>В запасе</span><b>${P().stock}</b></div>`:''}
-      </div>${breakChoice?'':skipBtn(pi,t)}`, {open:S.compact===false,inline:true})}
+      </div>`, {open:S.compact===false,inline:true})}
   </section>`;
 }
 
@@ -756,12 +757,25 @@ function openHelp(which){
   sheet(which==='miss'?miss:gen,(sh,close)=>{const b=sh.querySelector('#tomiss');if(b)b.onclick=()=>{close();openHelp('miss')}});
 }
 
-function skipBtn(pi,t){
+function packSkipCtrl(pi,t){
   if(P().inactive<1)return '';
-  if(pi.skipped)return `<div class="skipnote">🚫 Месячные отменены: после ${pi.len}-й таблетки сразу новая пачка <button class="linkbtn" style="display:inline;margin:0 0 0 4px" data-unskip="${pi.start}">вернуть перерыв</button></div>`;
-  if(pi.active)return `<div class="pack-skip"><button type="button" class="btn pack-skip-btn" data-skip="${pi.start}">🚫 Отменить месячные в этой пачке</button><div class="pack-skip-hint">пропустить ${P().type==='placebo'?'плацебо':'перерыв'} и начать новую пачку ${fmt(add(pi.start,P().active))}</div></div>`;
-  return `<div class="pack-skip"><button type="button" class="btn pack-skip-btn" data-skipnow>🚫 Отменить месячные — новая пачка сегодня</button></div>`;
+  if(pi.skipped){
+    return `<div class="pack-skip-bar is-on" role="status">
+      <span class="pack-skip-status">🚫 Месячные отменены</span>
+      <button type="button" class="pack-skip-undo" data-unskip="${pi.start}">Вернуть перерыв</button>
+    </div>`;
+  }
+  if(pi.active){
+    const rest=P().type==='placebo'?'плацебо':'перерыв';
+    return `<div class="pack-skip-bar">
+      <button type="button" class="pack-skip-chip" data-skip="${pi.start}" title="Пропустить ${rest} и начать новую пачку ${fmt(add(pi.start,P().active))}">🚫 Отменить месячные</button>
+    </div>`;
+  }
+  return `<div class="pack-skip-bar">
+    <button type="button" class="pack-skip-chip" data-skipnow>🚫 Отменить месячные</button>
+  </div>`;
 }
+function skipBtn(pi,t){return packSkipCtrl(pi,t)}
 function stepper(id,v,min,max,unit){return `<div class="step" data-id="${id}" data-min="${min}" data-max="${max}"><button type="button" data-d="-1">−</button><b>${v}</b><span class="mut">${unit}</span><button type="button" data-d="1">+</button></div>`}
 function bindSteppers(root,obj,units){root.querySelectorAll('.step').forEach(st=>st.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=st.dataset.id;obj[id]=Math.min(+st.dataset.max,Math.max(+st.dataset.min,obj[id]+ +b.dataset.d));st.querySelector('b').textContent=obj[id];if(units[id])st.querySelector('span').textContent=units[id](obj[id])}))}
 const U={len:n=>plural(n,'день','дня','дней'),dur:n=>plural(n,'день','дня','дней'),after:n=>plural(n,'день','дня','дней')};

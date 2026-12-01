@@ -219,8 +219,8 @@ test('маленький экран: блистер без горизонтал�
   await expect(page.locator('.blister-pack')).toBeVisible();
 });
 
-test('принятые таблетки тёмно-зелёные; кнопка отмены компактная', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 720 });
+test('принятые таблетки тёмно-зелёные; отмена месячных видна без прокрутки', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
   await setup(page, 5);
   await ev(page, `
     S.taken = {};
@@ -229,6 +229,16 @@ test('принятые таблетки тёмно-зелёные; кнопка 
     S.blister = blisterFromCurrentScheme('template');
     save(); render();
   `);
+
+  const skip = page.locator('.pack-skip-chip');
+  await expect(skip).toBeVisible();
+  await expect(skip).toBeInViewport();
+  const skipBox = await skip.boundingBox();
+  expect(skipBox.height).toBeLessThan(36);
+  expect(skipBox.height).toBeGreaterThan(22);
+  // Не нужно открывать «О пачке», чтобы добраться до управления.
+  expect(await page.locator('[data-disclosure="pill-details"]').evaluate(el => el.open)).toBeFalsy();
+
   await openPillDetails(page);
   const panel = page.locator('#blister-panel');
   if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
@@ -245,18 +255,81 @@ test('принятые таблетки тёмно-зелёные; кнопка 
 
   await expect(page.locator('.blister-cell:not(.is-taken) .blister-pill').first()).toBeVisible();
   await expect(page.locator('.blister-cell.is-today:not(.is-taken)')).toHaveCount(1);
-
-  const skip = page.locator('.pack-skip-btn');
-  await expect(skip).toBeVisible();
-  const skipBox = await skip.boundingBox();
-  expect(skipBox.height).toBeLessThan(44);
-  expect(skipBox.height).toBeGreaterThan(28);
-
-  const hygiene = page.locator('.hygiene-home');
-  if (await hygiene.count()) {
-    const skipBottom = await page.locator('.pack-skip').evaluate(el => el.getBoundingClientRect().bottom);
-    const nextTop = await hygiene.evaluate(el => el.getBoundingClientRect().top);
-    expect(nextTop).toBeGreaterThanOrEqual(skipBottom - 1);
-  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+async function applyScheme(page, presetId) {
+  await ev(page, `
+    const x = PRESETS.find(z => z.id === '${presetId}');
+    Object.assign(P(), { preset: x.id, active: x.active, inactive: x.inactive, type: x.type });
+    S.blister = blisterFromCurrentScheme('template');
+    save(); render();
+  `);
+}
+
+test('отмена перерыва 21+7: счётчик, excluded, без taken и новая пачка', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await setup(page, 10);
+  await applyScheme(page, '21p7');
+  const takenSnap = await ev(page, 'JSON.stringify(S.taken)');
+  await page.click('[data-skip]'); await page.click('[data-skip]');
+  await expect(page.locator('.pack-skip-bar.is-on .pack-skip-status')).toContainText('Месячные отменены');
+  await expect(page.locator('.pack-skip-undo')).toBeVisible();
+  expect(await ev(page, 'packInfo(today()).len')).toBe(21);
+  expect(await ev(page, 'packInfo(today()).skipped')).toBeTruthy();
+
+  await openPillDetails(page);
+  const panel = page.locator('#blister-panel');
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  await expect(page.locator('.blister-summary-sub')).toContainText('/21');
+  await expect(page.locator('.blister-cell.is-excluded')).toHaveCount(7);
+  await expect(page.locator('.blister-cell.is-excluded.is-action')).toHaveCount(0);
+  await expect(page.locator('.blister-cell.is-excluded.is-missed')).toHaveCount(0);
+
+  // Клики по excluded не пишут S.taken
+  await page.locator('.blister-cell.is-excluded').first().click({ force: true });
+  expect(await ev(page, 'JSON.stringify(S.taken)')).toBe(takenSnap);
+
+  // После последней активной — новая пачка
+  expect(await ev(page, `
+    const st = packInfo(today()).start;
+    const next = add(st, P().active);
+    const q = packInfo(next);
+    !!(q && q.day === 1 && q.start === next)
+  `)).toBeTruthy();
+
+  await page.click('[data-unskip]');
+  await expect(page.locator('.pack-skip-chip')).toBeVisible();
+  expect(await ev(page, 'packInfo(today()).skipped')).toBeFalsy();
+  expect(await ev(page, 'packInfo(today()).len')).toBe(28);
+  expect(await ev(page, 'JSON.stringify(S.taken)')).toBe(takenSnap);
+  await openPillDetails(page);
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  await expect(page.locator('.blister-cell.is-excluded')).toHaveCount(0);
+  await expect(page.locator('.blister-summary-sub')).toContainText('/28');
+});
+
+test('отмена перерыва 24+4: excluded и счётчик активной части', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page, 8);
+  await applyScheme(page, '24p4');
+  await page.click('[data-skip]'); await page.click('[data-skip]');
+  await expect(page.locator('.pack-skip-bar.is-on')).toBeInViewport();
+  expect(await ev(page, 'P().active')).toBe(24);
+  expect(await ev(page, 'packInfo(today()).len')).toBe(24);
+
+  await openPillDetails(page);
+  const panel = page.locator('#blister-panel');
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  await expect(page.locator('.blister-summary-sub')).toContainText('/24');
+  await expect(page.locator('.blister-cell.is-excluded')).toHaveCount(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  // Неактивные даты после active не в текущей пачке и не помечаются пропуском в блистере
+  expect(await ev(page, `
+    const st = packInfo(today()).start;
+    const k = add(st, 24);
+    const q = packInfo(k);
+    q && q.day === 1 && q.start === k
+  `)).toBeTruthy();
 });
