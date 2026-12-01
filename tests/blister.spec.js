@@ -1,7 +1,9 @@
-// Виртуальный блистер: шаблон, приём через S.taken, фото-разметка без автозаписи.
+// Виртуальный блистер: схема не меняется, история через S.taken, фото локально.
 const { test, expect } = require('@playwright/test');
+const path = require('path');
 
 const NOW = new Date('2026-11-20T12:00:00Z');
+const FIX = path.join(__dirname, 'fixtures', 'yarina-plus-blister.jpg');
 
 test.beforeEach(async ({ page }) => {
   await page.route(u => !/^(localhost|127\.0\.0\.1)$/.test(u.hostname), r => r.abort());
@@ -18,112 +20,200 @@ const ev = (page, js) => page.evaluate(js);
 
 async function openPillDetails(page) {
   const det = page.locator('[data-disclosure="pill-details"]');
-  if (!(await det.evaluate(el => el.open))) {
-    await det.locator('summary').first().click();
-  }
+  if (!(await det.evaluate(el => el.open))) await det.locator('summary').first().click();
   await expect.poll(async () => det.evaluate(el => el.open)).toBe(true);
 }
 
-test('свёрнутая главная не растёт из‑за блистера до раскрытия «О пачке»', async ({ page }) => {
+async function saveBlisterHistory(page) {
+  await expect(page.getByRole('heading', { name: 'Какие таблетки уже приняты?' })).toBeVisible();
+  await page.click('#bsave');
+  await expect(page.getByRole('heading', { name: 'Какие таблетки уже приняты?' })).toHaveCount(0);
+}
+
+test('создание блистера не меняет схему и дату последней активной', async ({ page }) => {
+  await setup(page, 1);
+  const before = await ev(page, `({
+    active:P().active, inactive:P().inactive, type:P().type, preset:P().preset,
+    packs:JSON.stringify(P().packs),
+    lastActive: add(packInfo(today()).start, P().active-1),
+    nextBleed: nextBleedStart(today()),
+    taken: JSON.stringify(S.taken)
+  })`);
+  expect(before.lastActive).toBe('2026-12-10');
+
+  await openPillDetails(page);
+  await page.click('#blister-setup');
+  await page.click('[data-bw="custom"]');
+  await page.click('#bok');
+  await saveBlisterHistory(page);
+
+  const after = await ev(page, `({
+    active:P().active, inactive:P().inactive, type:P().type, preset:P().preset,
+    packs:JSON.stringify(P().packs),
+    lastActive: add(packInfo(today()).start, P().active-1),
+    nextBleed: nextBleedStart(today()),
+    taken: JSON.stringify(S.taken),
+    slots: blisterGet().slots.length
+  })`);
+  expect(after.active).toBe(before.active);
+  expect(after.inactive).toBe(before.inactive);
+  expect(after.type).toBe(before.type);
+  expect(after.preset).toBe(before.preset);
+  expect(after.packs).toBe(before.packs);
+  expect(after.lastActive).toBe(before.lastActive);
+  expect(after.nextBleed).toBe(before.nextBleed);
+  expect(after.taken).toBe(before.taken);
+  expect(after.slots).toBe(28);
+});
+
+test('быстрое создание из схемы и отсутствие кругового индикатора', async ({ page }) => {
   await setup(page, 3);
-  const before = await page.locator('.pill-card').evaluate(el => el.getBoundingClientRect().height);
   await openPillDetails(page);
+  await expect(page.locator('.ring-box .ring')).toBeVisible();
   await page.click('#blister-setup');
-  await page.click('[data-bw="tpl"]');
-  await page.click('[data-tpl="21p7"]');
-  // После сохранения disclosure может закрыться при render — проверяем карточку без открытия
-  await expect(page.locator('[data-disclosure="pill-details"]')).toBeVisible();
-  const closed = page.locator('[data-disclosure="pill-details"]:not([open])');
-  if (await closed.count()) {
-    const after = await page.locator('.pill-card').evaluate(el => el.getBoundingClientRect().height);
-    expect(after).toBeLessThan(before + 50);
-  }
-  expect(await ev(page, '!!blisterGet() && blisterGet().slots.length')).toBe(28);
-});
-
-test('шаблон 28: отметка и отмена идут только в S.taken', async ({ page }) => {
-  await setup(page, 5);
+  await page.click('[data-bw="quick"]');
+  await saveBlisterHistory(page);
   await openPillDetails(page);
-  await page.click('#blister-setup');
-  await page.click('[data-bw="tpl"]');
-  await page.click('[data-tpl="28"]');
-  // схема 28 может потребовать подтверждения
-  const confirm = page.locator('.sheet-bg').last();
-  if (await confirm.locator('#cy').count()) await confirm.locator('#cy').click();
-
-  await openPillDetails(page);
+  await expect(page.locator('.ring-box .ring')).toHaveCount(0);
+  await expect(page.locator('#blister-panel')).toBeVisible();
   await page.locator('#blister-panel > summary').click();
-  await expect(page.locator('.blister-grid .blister-cell')).toHaveCount(28);
-
-  const packsBefore = await ev(page, 'JSON.stringify(P().packs)');
-  await page.click('.blister-cell.is-action');
-  await expect.poll(() => ev(page, '!!S.taken[today()]')).toBeTruthy();
-  expect(await ev(page, 'JSON.stringify(P().packs)')).toBe(packsBefore);
-
-  // Отмена через ту же историю S.taken (кнопка на карточке), без двойного учёта.
-  await page.click('.pill-undo');
-  await expect.poll(() => ev(page, '!!S.taken[today()]')).toBeFalsy();
-  expect(await ev(page, 'JSON.stringify(P().packs)')).toBe(packsBefore);
+  await expect(page.locator('.blister-wd')).toHaveCount(7);
+  await expect(page.locator('.blister-pack')).toBeVisible();
 });
 
-test('частично использованный блистер: пропуск не становится приёмом', async ({ page }) => {
+test('отмена создания не меняет данные', async ({ page }) => {
+  await setup(page, 2);
+  const snap = await ev(page, 'JSON.stringify({b:S.blister,t:S.taken,p:P().packs,a:P().active})');
+  await openPillDetails(page);
+  await page.click('#blister-setup');
+  await page.click('[data-bw="quick"]');
+  await page.click('#bcancel');
+  expect(await ev(page, 'JSON.stringify({b:S.blister,t:S.taken,p:P().packs,a:P().active})')).toBe(snap);
+});
+
+test('восстановление истории: массовая отметка без дублей и без будущего', async ({ page }) => {
+  await setup(page, 11);
+  const existingAt = await ev(page, `
+    S.taken = {};
+    const k = add(packInfo(today()).start, 0);
+    S.taken[k] = { at: '2026-11-10T18:30:00.000Z' };
+    save();
+    k
+  `);
+  await openPillDetails(page);
+  await page.click('#blister-setup');
+  await page.click('[data-bw="quick"]');
+  await expect(page.getByRole('heading', { name: 'Какие таблетки уже приняты?' })).toBeVisible();
+  // День 1 уже в истории — клик снимает черновик; сразу жмём «по выбранную» на дне 5.
+  await page.locator('[data-blister-day="5"]').click();
+  await page.click('#bmark-upto');
+  await expect.poll(async () => Number(await page.locator('#bnewcount b').textContent())).toBeGreaterThan(0);
+  await page.click('#bsave');
+  expect(await ev(page, `S.taken['${existingAt}'].at`)).toBe('2026-11-10T18:30:00.000Z');
+  expect(await ev(page, `!!S.taken[add(today(),1)]`)).toBeFalsy();
+  expect(await ev(page, `['2026-11-10','2026-11-11','2026-11-12','2026-11-13','2026-11-14'].every(k=>!!S.taken[k])`)).toBeTruthy();
+});
+
+test('пропуски не считаются приёмом; снятие отметки осознанное', async ({ page }) => {
   await setup(page, 11);
   await ev(page, `
     S.taken = {};
-    S.blister = blisterFromScheme(21, 7, 'placebo', 'template');
-    // дни 1..10 пачки без taken — пропуски визуально, не приём
+    S.blister = blisterFromCurrentScheme('template');
+    save(); render();
+  `);
+  await openPillDetails(page);
+  const panel = page.locator('#blister-panel');
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  expect(await page.locator('.blister-cell.is-taken').count()).toBe(0);
+  expect(await page.locator('.blister-cell.is-missed').count()).toBeGreaterThan(0);
+
+  await page.locator('.blister-cell.is-today').click();
+  await expect.poll(() => ev(page, '!!S.taken[today()]')).toBeTruthy();
+  // Осознанное снятие через кнопку карточки + проверка календаря/истории.
+  await page.click('.pill-undo');
+  await expect.poll(() => ev(page, '!!S.taken[today()]')).toBeFalsy();
+
+  // Снятие прошлой отметки с блистера — только через подтверждение.
+  await ev(page, `
+    const k = add(packInfo(today()).start, 0);
+    S.taken[k] = { at: '2026-11-10T12:00:00.000Z' };
+    save(); render();
+  `);
+  await openPillDetails(page);
+  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  await page.locator('.blister-cell.is-untake').first().click();
+  await page.locator('.sheet-bg').last().locator('#cy').click();
+  await expect.poll(() => ev(page, 'Object.keys(S.taken).length')).toBe(0);
+});
+
+test('фото Ярины: локальный анализ или ручная сетка, схема не трогается', async ({ page }) => {
+  await setup(page, 11);
+  const before = await ev(page, `({a:P().active,i:P().inactive,packs:JSON.stringify(P().packs),last:add(packInfo(today()).start,P().active-1)})`);
+  await openPillDetails(page);
+  await page.click('#blister-setup');
+  await page.click('[data-bw="photo"]');
+  await page.setInputFiles('#bfile', FIX);
+
+  const status = page.locator('.bphoto-status');
+  await expect(status).toBeVisible({ timeout: 15000 });
+  const st = await status.getAttribute('data-st');
+  if (st === 'ok') {
+    await page.click('#bgo');
+  } else {
+    await page.click('#bmanual');
+    await expect(page.locator('.bphoto-cell').first()).toBeVisible();
+    await page.click('#bapply');
+  }
+  await saveBlisterHistory(page);
+  const after = await ev(page, `({a:P().active,i:P().inactive,packs:JSON.stringify(P().packs),last:add(packInfo(today()).start,P().active-1),src:blisterGet().source})`);
+  expect(after.a).toBe(before.a);
+  expect(after.i).toBe(before.i);
+  expect(after.packs).toBe(before.packs);
+  expect(after.last).toBe(before.last);
+  expect(after.src).toBe('photo');
+});
+
+test('новая упаковка требует подтверждения и сохраняет шаблон', async ({ page }) => {
+  await setup(page, 28);
+  await ev(page, `
+    S.blister = blisterFromCurrentScheme('template');
+    S.taken[today()] = { at: new Date().toISOString() };
     save(); render();
   `);
   await openPillDetails(page);
   await page.locator('#blister-panel > summary').click();
-  expect(await page.locator('.blister-cell.is-taken').count()).toBe(0);
-  expect(await page.locator('.blister-cell.is-missed').count()).toBeGreaterThan(0);
-  expect(await ev(page, 'Object.keys(S.taken).length')).toBe(0);
-});
+  await page.click('#blister-newpack');
+  await expect(page.getByRole('heading', { name: 'Начать новую упаковку?' })).toBeVisible();
+  await page.locator('.sheet-bg').last().locator('#cn').click();
+  expect(await ev(page, 'packInfo(today()).start')).toBe('2026-10-24');
 
-test('фото: пустые ячейки без галочки не пишутся в историю', async ({ page }) => {
-  await setup(page, 1);
-  await openPillDetails(page);
-  await page.click('#blister-setup');
-  await page.click('[data-bw="photo"]');
-  // Минимальный png 1x1 — редактор всё равно позволит разметить сетку
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  await page.setInputFiles('#bfile', { name: 'pack.png', mimeType: 'image/png', buffer: png });
-  await expect(page.locator('.bphoto-cell')).toHaveCount(28);
-  await page.click('.bphoto-cell >> nth=0');
-  await page.click('.bphoto-cell >> nth=1');
-  await page.click('#bapply');
-  expect(await ev(page, 'Object.keys(S.taken).length')).toBe(0);
-  expect(await ev(page, 'blisterGet() && blisterGet().source')).toBe('photo');
-});
-
-test('смена схемы архивирует старый блистер и сохраняет taken', async ({ page }) => {
-  await setup(page, 3);
-  await ev(page, `
-    S.taken[today()] = { at: new Date().toISOString() };
-    S.blister = blisterFromScheme(21, 7, 'placebo', 'template');
-    save();
-  `);
-  await page.click('#set');
-  await page.locator('.set-card[data-sec="cycle"] > summary').click();
-  await page.selectOption('#ps', '24p4');
+  await page.click('#blister-newpack');
   await page.locator('.sheet-bg').last().locator('#cy').click();
-  expect(await ev(page, '!!S.taken[today()]')).toBeTruthy();
-  expect(await ev(page, 'P().active')).toBe(24);
-  expect(await ev(page, 'blisterGet().slots.length')).toBe(28);
-  expect(await ev(page, '(blisterGet().archive||[]).length')).toBeGreaterThan(0);
+  expect(await ev(page, 'packInfo(today()).start')).toBe('2026-11-20');
+  expect(await ev(page, '!!blisterGet() && blisterGet().slots.length===28')).toBeTruthy();
 });
 
-test('restore: blister в JSON переживает перезагрузку вместе со старыми полями', async ({ page }) => {
+test('backup/restore и совместимость со старым blister', async ({ page }) => {
   await setup(page, 2);
   await ev(page, `
-    S.blister = blisterFromScheme(21, 7, 'placebo', 'template');
-    S.days['2026-11-01'] = { flow: 2, sym: [], note: 'старое' };
+    S.blister = { on:true, cols:7, source:'template', slots: blisterFromScheme(21,7,'placebo').slots, archive:[] };
+    S.days['2026-11-01'] = { flow:2, sym:[], note:'старое' };
     save();
   `);
+  const copy = await ev(page, 'JSON.stringify(S)');
+  await page.evaluate(c => { localStorage.setItem('luna-v1', c); }, copy);
   await page.reload();
   await expect(page.locator('.pill-today')).toBeVisible();
   expect(await ev(page, 'S.days["2026-11-01"].note')).toBe('старое');
   expect(await ev(page, 'blisterGet().slots.length')).toBe(28);
-  expect(await ev(page, 'P().preset')).toBe('21p7');
+});
+
+test('маленький экран: блистер без горизонтального переполнения', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await setup(page, 5);
+  await ev(page, `S.blister = blisterFromCurrentScheme('template'); save(); render();`);
+  await openPillDetails(page);
+  await page.locator('#blister-panel > summary').click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await expect(page.locator('.blister-pack')).toBeVisible();
 });
