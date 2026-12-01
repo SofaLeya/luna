@@ -228,10 +228,21 @@ function pillToday(pi,t,breakChoice){
   const taken=S.taken[t];
   const rest=!pi.active&&P().type==='break';
   const phase=pi.active?'Активная':rest?'Перерыв':'Плацебо';
+  const line=`${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}`;
+  const tip=[];
+  if(rest) tip.push('Сегодня без таблетки');
+  else{
+    tip.push(`По плану в ${P().time}`);
+    if(taken) tip.push(`принято в ${new Date(taken.at).toTimeString().slice(0,5)}`);
+  }
   return `<section class="card pill-card" aria-label="Таблетка сегодня">
-    <div class="pill-today"><div>${icon('pill')} <strong>${esc(P().name)}</strong>
-      <small>${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}</small>
-      <small>${rest?'Сегодня без таблетки':`По плану в ${P().time}`}${taken&&!rest?` · принято в ${new Date(taken.at).toTimeString().slice(0,5)}`:''}</small>
+    <div class="pill-today"><div class="pill-today-main">${icon('pill')} <strong>${esc(P().name)}</strong>
+      <div class="pill-line"><small>${esc(line)}</small>
+        <details class="pill-tip">
+          <summary aria-label="Подробнее о приёме">${icon('info')}</summary>
+          <div class="pill-tip-pop" role="note">${tip.map(x=>`<div>${esc(x)}</div>`).join('')}</div>
+        </details>
+      </div>
     </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила</button>`}</div>
     ${breakChoice?'':packSkipCtrl(pi,t)}
     ${disclosure('pill-details','О пачке',`
