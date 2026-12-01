@@ -65,9 +65,10 @@ test('пропуск таблетки на 1-й неделе + близость 
 test('отменить месячные: пачка без плацебо, прогноз сдвигается и возвращается', async ({ page }) => {
   await setup(page, { day: 5 });
   const before = await ev(page, 'nextBleedStart(today())');
-  await page.click('[data-disclosure=pill-details] summary');
+  await expect(page.locator('.pack-skip-chip[data-skip]')).toBeVisible();
   await page.click('[data-skip]'); await page.click('[data-skip]');
-  await expect(page.locator('.skipnote')).toBeVisible();
+  await expect(page.locator('.pack-skip-bar.is-on')).toBeVisible();
+  await expect(page.locator('.pack-skip-status')).toContainText('Месячные отменены');
   const after = await ev(page, 'nextBleedStart(today())');
   expect(after > before).toBeTruthy();
   expect(await ev(page, 'packInfo(today()).len')).toBe(21);
@@ -77,7 +78,7 @@ test('отменить месячные: пачка без плацебо, пр�
 
 test('на плацебо: отменить месячные = новая пачка сегодня', async ({ page }) => {
   await setup(page, { day: 24 });
-  await page.click('[data-disclosure=pill-details] summary');
+  await expect(page.locator('.pack-skip-chip[data-skipnow]')).toBeVisible();
   await page.click('[data-skipnow]'); await page.click('[data-skipnow]');
   expect(await ev(page, 'packInfo(today()).day')).toBe(1);
   await expect(page.locator('.ring .big')).toHaveText('1');

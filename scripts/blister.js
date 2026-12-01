@@ -98,16 +98,22 @@ function blisterCellDate(pi, index) {
   return add(pi.start, index);
 }
 
+/** Ячейки после активной части при «отменить месячные» в этой пачке. */
+function blisterSlotExcluded(pi, index) {
+  return !!(pi && pi.skipped && index >= P().active);
+}
+
 function blisterStats(pi) {
   const b = blisterGet();
   if (!b || !pi) return { taken: 0, left: 0, total: 0 };
   let taken = 0, total = 0;
   b.slots.forEach((slot, i) => {
+    if (blisterSlotExcluded(pi, i)) return;
     if (slot.role === 'break') return;
     total++;
     if (S.taken[blisterCellDate(pi, i)]) taken++;
   });
-  return { taken, left: total - taken, total };
+  return { taken, left: Math.max(0, total - taken), total };
 }
 
 function blisterOpenPref() {
@@ -152,16 +158,18 @@ function blisterGridHtml(pi, t, {
   const cells = b.slots.map((slot, i) => {
     const day = i + 1;
     const k = blisterCellDate(pi, i);
+    const excluded = blisterSlotExcluded(pi, i);
     const isBreak = slot.role === 'break';
     const entry = takenMap[k];
-    const isTaken = !isBreak && !!entry && !entry.__remove;
-    const isToday = k === t && day === pi.day;
-    const isFuture = k > t;
-    const missed = !isBreak && !isTaken && k < t && day < pi.day;
-    const canToggle = interactive && !isBreak && !isFuture && (onDraft || isToday || missed || isTaken);
+    const isTaken = !excluded && !isBreak && !!entry && !entry.__remove;
+    const isToday = !excluded && k === t && day === pi.day;
+    const isFuture = !excluded && k > t;
+    const missed = !excluded && !isBreak && !isTaken && k < t && day < pi.day;
+    const canToggle = interactive && !excluded && !isBreak && !isFuture && (onDraft || isToday || missed || isTaken);
     const cls = [
       'blister-cell',
       'role-' + slot.role,
+      excluded ? 'is-excluded' : '',
       isTaken ? 'is-taken' : '',
       isToday ? 'is-today' : '',
       isFuture ? 'is-future' : '',
@@ -169,10 +177,12 @@ function blisterGridHtml(pi, t, {
       canToggle && !isTaken ? 'is-action' : '',
       canToggle && isTaken ? 'is-untake' : '',
     ].filter(Boolean).join(' ');
-    const label = `${fmt(k)} · №${day}` + (isTaken ? ', принята' : isToday ? ', сегодня' : '');
-    const style = isTaken || isBreak ? '' : `--pill:${slot.color || BLISTER_ACTIVE}`;
-    return `<button type="button" class="${cls}" data-blister-day="${day}" data-blister-date="${k}"
-      aria-label="${esc(label)}" title="${esc(label)}" ${interactive ? '' : 'tabindex="-1"'} style="${style}">
+    const label = excluded
+      ? `№${day} · не используется в этой пачке`
+      : `${fmt(k)} · №${day}` + (isTaken ? ', принята' : isToday ? ', сегодня' : '');
+    const style = excluded || isTaken || isBreak ? '' : `--pill:${slot.color || BLISTER_ACTIVE}`;
+    return `<button type="button" class="${cls}" data-blister-day="${day}" ${excluded ? '' : `data-blister-date="${k}"`}
+      aria-label="${esc(label)}" title="${esc(label)}" ${excluded ? 'disabled' : ''} ${excluded || !interactive ? 'tabindex="-1"' : ''} style="${style}">
       <span class="blister-well" aria-hidden="true"></span>
       <span class="blister-pill" aria-hidden="true"></span>
       <span class="blister-num">${day}</span>
