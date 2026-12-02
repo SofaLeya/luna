@@ -71,6 +71,19 @@ public class NotifierTest {
         assertEquals(state.toString(), read("state").toString());
     }
 
+    @Test public void oldActionCannotMarkReplacementPackOnSameDate() throws Exception {
+        Intent oldTake = button(0);
+        String replacement = TARGET + "/replacement";
+        JSONObject next = plan().put("eligible", new JSONObject().put(replacement, DATE));
+        next.getJSONArray("items").getJSONObject(0).put("target", replacement);
+        Notifier.exchange(context, "save", next);
+        Notifier.fire(context);
+        new AlarmReceiver().onReceive(context, oldTake);
+        assertFalse(read("state").getJSONObject("taken").has(DATE));
+        assertNull(notification());
+        assertNotNull(shadowOf(context.getSystemService(NotificationManager.class)).getNotification(replacement, 1));
+    }
+
     @Test public void snoozeTwiceThenManuallyMark() throws Exception {
         Intent first = button(1);
         for (int i=0; i<2; i++) {

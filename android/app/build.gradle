@@ -62,4 +62,7 @@ def testSite = tasks.register('prepareReminderTestSite', Sync) {
     }
     into layout.buildDirectory.dir('reminder-test-site')
 }
-android.sourceSets.androidTest.assets.srcDir(testSite)
+android.sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('reminder-test-site'))
+tasks.configureEach {
+    if (name == 'mergeDebugAndroidTestAssets') dependsOn(testSite)
+}

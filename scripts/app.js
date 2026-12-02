@@ -606,8 +606,9 @@ function markPill(k){
   if(packInfo(k)&&packInfo(k).active&&lh>=12)openHelp('miss');
   else toast('Отмечено ✓',()=>{delete S.taken[k];save();render()});
 }
+function newPackId(){return Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')}
 function startPack(k){
-  P().packIds={...P().packIds,[k]:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')};
+  P().packIds={...P().packIds,[k]:newPackId()};
   P().packs=P().packs.filter(p=>p!==k);P().packs.push(k);P().packs.sort();
   if(P().stock!==null&&P().stock>0)P().stock--;
   save();render();toast('Новая пачка с '+fmt(k));
@@ -1088,7 +1089,10 @@ function doseTarget(k, pi=packInfo(k)) {
   if (!S.setup || !pi || (!pi.active && P().type !== 'placebo')) return null;
   const slot=S.blister?.slots?.[pi.day-1];
   if (slot?.role==='break' || blisterSlotExcluded(pi, pi.day-1)) return null;
-  return [k,pi.start,pi.day,P().packIds?.[pi.start] || '',pi.active?'active':'placebo'].join('/');
+  const pill=P();
+  const anchor=pill.packs.filter(start=>start<=pi.start).sort().pop();
+  const packId=pill.packIds?.[anchor] || anchor;
+  return [k,pi.start,pi.day,packId,pill.active,pill.inactive,pill.type,pi.active?'active':'placebo'].join('/');
 }
 function nativeSchedule(){
   if(!APP)return;
@@ -1117,7 +1121,10 @@ function nativeSchedule(){
     }
     if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
   }
-  if (!pillBridge) { AndroidApp.setSchedule(JSON.stringify(out)); return; }
+  if (!pillBridge) {
+    try { AndroidApp.setSchedule(JSON.stringify(out)); } catch (e) {}
+    return;
+  }
   // An action can land between a manual edit and this save. Android returns
   // unacknowledged edits before accepting a replacement snapshot.
   for (const item of out) if (item.at<=now) item.onlyIfQueued=true;
@@ -1364,7 +1371,9 @@ async function importPC(file,close){
 /* ---------- копии и сводка ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportData(){download('luna-'+today()+'.json',JSON.stringify(S,null,1),'application/json');toast('Копия скачана')}
-function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
+function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);
+  P().packIds=Object.fromEntries(P().packs.map(start=>[start,newPackId()]));
+  save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
 function doctorSummary(){
   const from=add(today(),-183);const eps=episodes().filter(e=>e.end>=from);

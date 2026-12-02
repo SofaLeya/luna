@@ -71,6 +71,9 @@ public class ReminderInstrumentation extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            try (java.io.InputStream html=getContext().getAssets().open("index.html")) {
+                if (html.read()<0) throw new AssertionError("Missing WebView fixture");
+            }
             Intent open = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             Activity activity = startActivitySync(open);
             ViewGroup content = activity.findViewById(android.R.id.content);
