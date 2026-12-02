@@ -10,9 +10,17 @@ const PRESETS=[
   {id:'26p2',name:'26 + 2 плацебо',active:26,inactive:2,type:'placebo',hint:'Клайра и др.'},
   {id:'cont',name:'Без перерыва',active:28,inactive:0,type:'placebo',hint:'пью активные подряд'}
 ];
+// Only the APK advertises the origin-checked, synchronous WebView bridge.
+const pillBridge=!!window.AndroidApp?.hasPillActions;
+const pillSession=window.lunaPillSession;
+function pillRequest(operation, payload) {
+  const reply=JSON.parse(AndroidApp.pillStorage(pillSession, operation, JSON.stringify(payload || {})));
+  if (!reply || reply.error) throw new Error('Android storage unavailable');
+  return reply;
+}
 let S=load();
 function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
-function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}}catch(e){}return def()}
+function load(){const snapshot=pillBridge ? pillRequest('load').state : null;try{const r=snapshot || localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}}catch(e){}return def()}
 function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let saveInd={st:'saved',msg:''};
 function saveIndPaint(){
@@ -25,8 +33,8 @@ function saveIndPaint(){
 function saveIndSet(st,msg){saveInd={st,msg:msg||''};saveIndPaint()}
 function saveLocal(){
   try{
+    nativeSchedule();
     localStorage.setItem(KEY,JSON.stringify(S));
-    if(typeof nativeSchedule==='function')nativeSchedule();
     return true;
   }catch(e){
     toast('Не получилось сохранить в браузере - сделай копию в настройках');
@@ -598,7 +606,9 @@ function markPill(k){
   if(packInfo(k)&&packInfo(k).active&&lh>=12)openHelp('miss');
   else toast('Отмечено ✓',()=>{delete S.taken[k];save();render()});
 }
+function newPackId(){return Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')}
 function startPack(k){
+  P().packIds={...P().packIds,[k]:newPackId()};
   P().packs=P().packs.filter(p=>p!==k);P().packs.push(k);P().packs.sort();
   if(P().stock!==null&&P().stock>0)P().stock--;
   save();render();toast('Новая пачка с '+fmt(k));
@@ -1075,23 +1085,66 @@ function petSay(t){
 }
 /* ---------- приложение для Android (apk): уведомления и цвет полосок ---------- */
 const APP=!!(window.AndroidApp&&window.AndroidApp.setSchedule);
+function doseTarget(k, pi=packInfo(k)) {
+  if (!S.setup || !pi || (!pi.active && P().type !== 'placebo')) return null;
+  const slot=S.blister?.slots?.[pi.day-1];
+  if (slot?.role==='break' || blisterSlotExcluded(pi, pi.day-1)) return null;
+  const pill=P();
+  const anchor=pill.packs.filter(start=>start<=pi.start).sort().pop();
+  const packId=pill.packIds?.[anchor] || anchor;
+  return [k,pi.start,pi.day,packId,pill.active,pill.inactive,pill.type,pi.active?'active':'placebo'].join('/');
+}
 function nativeSchedule(){
-  if(!APP||!S.setup)return;
+  if(!APP)return;
+  const eligible={};
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{}),out=[],t=today(),now=Date.now();
-  for(let i=0;i<30;i++){
+  if (pillBridge && S.setup && N.pill) {
+    for (const date of pillRequest('outstanding').dates) {
+      const target=doseTarget(date);
+      if (target && !S.taken[date]) eligible[target]=date;
+    }
+  }
+  const cutoff=pillBridge ? now-3*36e5 : now;
+  for(let i=pillBridge?-1:0;S.setup&&i<30;i++){
     const k=add(t,i);
     if(S.mode==='pill'){
       const pi=packInfo(k);
-      if(pi&&pi.active&&!S.taken[k]){
+      const target=doseTarget(k,pi);
+      if(N.pill&&target&&!S.taken[k]){
+        eligible[target]=k;
         const at=schedAt(k).getTime();
-        if(N.pill&&at>now)out.push({id:'p'+k,at,title:'Таблетка 💊',text:P().name+' - пора выпить. Нажми, чтобы отметить'});
-        if(N.pill&&N.again&&at+2*36e5>now)out.push({id:'p2'+k,at:at+2*36e5,title:'Таблетка ещё ждёт 💊',text:'Если уже выпила - отметь в Луне. До 12 часов опоздания - не страшно'});
+        const pill={target, title:'Луна', text:'Пора выпить таблетку'};
+        if(at>cutoff)out.push({...pill,id:'p'+k,at});
+        if(N.again&&at+2*36e5>cutoff)out.push({...pill,id:'p2'+k,at:at+2*36e5});
       }
-      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>now)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
+      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>cutoff)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
     }
-    if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>now)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
+    if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
   }
-  try{AndroidApp.setSchedule(JSON.stringify(out))}catch(e){}
+  if (!pillBridge) {
+    try { AndroidApp.setSchedule(JSON.stringify(out)); } catch (e) {}
+    return;
+  }
+  // An action can land between a manual edit and this save. Android returns
+  // unacknowledged edits before accepting a replacement snapshot.
+  for (const item of out) if (item.at<=now) item.onlyIfQueued=true;
+  const acknowledged=[];
+  for (;;) {
+    const reply=pillRequest('save',{state:JSON.stringify(S),items:out,eligible,acknowledged});
+    if (!reply.events) break;
+    for (const event of reply.events) {
+      acknowledged.push(event.token);
+      if (doseTarget(event.date)!==event.target) continue;
+      const previous=S.taken[event.date];
+      if (!previous || Date.parse(previous.at)>event.at) S.taken[event.date]={at:new Date(event.at).toISOString()};
+      delete eligible[event.target];
+      if (ydOn()) ydSet({chg:Date.now()});
+    }
+  }
+  if (acknowledged.length) {
+    localStorage.setItem(KEY,JSON.stringify(S));
+    render();
+  }
 }
 function apkBlock(){
   if(!APP)return '';
@@ -1247,6 +1300,7 @@ function lockNow(){
   const f=document.getElementById('pinforgot');if(f)armed(f,()=>{
     const synced=ydOn();
     try{localStorage.removeItem(PINK);if(!synced)localStorage.removeItem(KEY);else{localStorage.removeItem(KEY);localStorage.removeItem(YD.bkey);ydSet({mod:undefined,sent:undefined})}}catch(e){}
+    if(pillBridge)pillRequest('clear');
     location.reload()});
 }
 function drawPinBox(sh){
@@ -1317,7 +1371,9 @@ async function importPC(file,close){
 /* ---------- копии и сводка ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportData(){download('luna-'+today()+'.json',JSON.stringify(S,null,1),'application/json');toast('Копия скачана')}
-function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
+function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);
+  P().packIds=Object.fromEntries(P().packs.map(start=>[start,newPackId()]));
+  save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
 function doctorSummary(){
   const from=add(today(),-183);const eps=episodes().filter(e=>e.end>=from);
@@ -1371,6 +1427,7 @@ const ACT=(()=>{const a=new URLSearchParams(location.search).get('a');if(a){try{
 function runAct(){if(!ACT||!S.setup)return;const t=today();
   if(ACT==='pill'){const pi=packInfo(t);if(!pi){toast('Пачка не начата');return}if(!pi.active&&P().type==='break'){toast('Сегодня перерыв, таблетку не пьём');return}if(S.taken[t]){toast('Сегодня уже отмечено ✓');return}S.taken[t]={at:new Date().toISOString()};save();render();toast('Отмечено: выпила 💊')}
   if(ACT==='start')periodCalendarMode('start')}
+if(pillBridge)nativeSchedule();
 render();
 if(YD.justIn){YD.justIn=false;toast('Яндекс Диск подключён');}
 ydSync();setInterval(()=>ydSync(),5*60000);
@@ -1415,5 +1472,6 @@ setTimeout(lunaCheckUpdates,4000);
 setInterval(lunaCheckUpdates,20*60*1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)lunaCheckUpdates()});
 if('serviceWorker' in navigator&&window.isSecureContext){
-  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{}));
+  const register=()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+  if(document.readyState==='complete')register();else window.addEventListener('load',register);
 }

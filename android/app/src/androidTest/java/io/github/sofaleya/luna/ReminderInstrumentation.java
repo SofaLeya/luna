@@ -1,0 +1,124 @@
+package io.github.sofaleya.luna;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import android.app.NotificationManager;
+import android.service.notification.StatusBarNotification;
+import android.webkit.WebResourceResponse;
+
+/** Seeds or reads the APK through its real WebView bridge. The host drives SystemUI
+ * between invocations, when this test and the application process have exited. */
+public class ReminderInstrumentation extends Instrumentation {
+    private String phase;
+    private final StringBuffer console = new StringBuffer();
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        phase = args.getString("phase");
+        start();
+    }
+
+    private String evaluate(WebView web, String script) throws Exception {
+        ArrayBlockingQueue<String> answer = new ArrayBlockingQueue<>(1);
+        runOnMainSync(() -> web.evaluateJavascript(script, answer::offer));
+        return answer.poll(10, TimeUnit.SECONDS);
+    }
+
+    private void waitFor(WebView web, String condition) throws Exception {
+        long deadline = SystemClock.elapsedRealtime()+30000;
+        while (!"true".equals(evaluate(web,condition))) {
+            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition+"; "+evaluate(web,"[location.href,navigator.userAgent,typeof loadLunaApp,typeof S,!!window.lunaPillSession]")+"; "+console
+                +"; "+evaluate(web,"typeof S==='undefined' ? null : [S.setup,S.taken,window.nativeSchedule===nativeSchedule,S.blister?.slots?.length,packInfo(today()),doseTarget(today())]")
+                +"; "+Notifier.prefs(getTargetContext()).getAll());
+            SystemClock.sleep(100);
+        }
+    }
+
+    private WebResourceResponse site(android.webkit.WebResourceRequest request) {
+        String path = request.getUrl().getPath();
+        try {
+            if (!"sofaleya.github.io".equals(request.getUrl().getHost()) || !path.startsWith("/luna/"))
+                throw new java.io.FileNotFoundException();
+            String file = path.substring(6);
+            if (file.isEmpty()) file="index.html";
+            String type = file.endsWith(".js") ? "application/javascript" :
+                java.net.URLConnection.guessContentTypeFromName(file);
+            return new WebResourceResponse(type==null?"application/octet-stream":type, null,getContext().getAssets().open(file));
+        } catch (java.io.IOException missing) {
+            return new WebResourceResponse("text/plain","UTF-8",404,"Not found",null,null);
+        }
+    }
+
+    private String postPill(WebView web) throws Exception {
+        String target = new org.json.JSONArray("["+evaluate(web,"doseTarget(today())")+"]").getString(0);
+        String reply = evaluate(web,"pillRequest('save',{state:JSON.stringify(S),eligible:{[doseTarget(today())]:today()},"+
+            "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1}],acknowledged:[]}).error || 'saved'");
+        if (!"\"saved\"".equals(reply)) throw new AssertionError("Save failed: "+reply);
+        return target;
+    }
+
+    private android.app.Notification posted(String tag) {
+        for (StatusBarNotification item : getTargetContext().getSystemService(NotificationManager.class).getActiveNotifications())
+            if (tag.equals(item.getTag())) return item.getNotification();
+        return null;
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            try (java.io.InputStream html=getContext().getAssets().open("index.html")) {
+                if (html.read()<0) throw new AssertionError("Missing WebView fixture");
+            }
+            Intent open = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity activity = startActivitySync(open);
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            WebView web = (WebView)((ViewGroup)content.getChildAt(0)).getChildAt(0);
+            runOnMainSync(() -> {
+                web.stopLoading();
+                web.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                        console.append(m.message()).append(" at ").append(m.sourceId()).append(":").append(m.lineNumber()).append("\n");
+                        return true;
+                    }
+                });
+                android.webkit.WebViewClient production = web.getWebViewClient();
+                web.setWebViewClient(new android.webkit.WebViewClient() {
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
+                        return site(req);
+                    }
+                    @Override public void onPageFinished(WebView v,String url) { production.onPageFinished(v,url); }
+                });
+                web.loadUrl("https://sofaleya.github.io/luna/?device-test");
+            });
+            waitFor(web,"typeof S==='object' && typeof nativeSchedule==='function' && !!window.lunaPillSession");
+            if ("seed".equals(phase)) {
+                // A foreground click must update both the live WebView and its durable snapshot.
+                evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
+                    "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");
+                String target=postPill(web);
+                long deadline=SystemClock.elapsedRealtime()+30000;
+                while (posted(target)==null && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(100);
+                if (posted(target)==null) throw new AssertionError("Missing pill notification");
+                posted(target).actions[0].actionIntent.send();
+                waitFor(web,"!!S.taken[today()] && blisterStats(packInfo(today())).taken===1");
+                evaluate(web,"delete S.taken[today()];save();render()");
+                postPill(web);
+            } else {
+                waitFor(web,"!!S.taken[today()] && S.days[today()].note==='keep' && blisterStats(packInfo(today())).taken===1"+
+                    " && !!document.querySelector('.blister-cell.is-taken') && JSON.parse(localStorage.getItem(KEY)).taken[today()]!==undefined");
+            }
+            result.putString("result","PASS");
+            finish(Activity.RESULT_OK,result);
+        } catch (Throwable failure) {
+            result.putString("error",android.util.Log.getStackTraceString(failure));
+            finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+}

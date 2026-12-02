@@ -35,6 +35,20 @@ public class MainActivity extends Activity {
     private static final int FILE_REQ = 41;
 
     private WebView web;
+    private static boolean lunaPage(String url) {
+        if (url == null) return false;
+        Uri uri = Uri.parse(url);
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
+            && (uri.getPort() == -1 || uri.getPort() == 443)
+            && ("/luna/".equals(uri.getPath()) || "/luna/index.html".equals(uri.getPath()));
+    }
+
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pillChanges = (prefs, key) -> {
+        if ("events".equals(key) && !"{}".equals(prefs.getString(key, "{}")) && lunaPage(web.getUrl())) {
+            web.evaluateJavascript("window.nativeSchedule && window.nativeSchedule()", null);
+        }
+    };
+    private final String pillSession = java.util.UUID.randomUUID().toString();
     private boolean backgrounded = false;
     private ValueCallback<Uri[]> fileCallback;
 
@@ -107,9 +121,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(BRIDGE_JS, null);
+                if (lunaPage(url)) {
+                    view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
+                        Uri.parse("https://" + HOST));
+                }
             }
         });
 
+        Notifier.prefs(this).registerOnSharedPreferenceChangeListener(pillChanges);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
@@ -241,7 +260,30 @@ public class MainActivity extends Activity {
         android.webkit.CookieManager.getInstance().flush();
     }
 
+    @Override protected void onDestroy() {
+        Notifier.prefs(this).unregisterOnSharedPreferenceChangeListener(pillChanges);
+        super.onDestroy();
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        public boolean hasPillActions() { return true; }
+
+        @JavascriptInterface
+        public boolean validPillSession(String value) { return pillSession.equals(value); }
+
+        @JavascriptInterface
+        public String pillStorage(String session, String operation, String data) {
+            if (pillSession.equals(session)) {
+                try {
+                    return Notifier.exchange(MainActivity.this, operation, new org.json.JSONObject(data)).toString();
+                } catch (org.json.JSONException | IllegalStateException e) {
+                    android.util.Log.e("Luna", "Could not synchronize reminders", e);
+                }
+            }
+            return "{\"error\":true}";
+        }
+
         @JavascriptInterface
         public void shareFile(String name, String mime, String base64, String title) {
             try {

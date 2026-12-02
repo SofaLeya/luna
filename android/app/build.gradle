@@ -10,6 +10,7 @@ android {
 
     defaultConfig {
         applicationId 'io.github.sofaleya.luna'
+        testInstrumentationRunner 'io.github.sofaleya.luna.ReminderInstrumentation'
         minSdk 24
         targetSdk 35
         versionCode buildNumber
@@ -34,6 +35,8 @@ android {
         }
     }
 
+    testOptions.unitTests.includeAndroidResources = true
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -47,4 +50,19 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+// Exercise the same Pages files in the emulator before publishing them.
+def testSite = tasks.register('prepareReminderTestSite', Sync) {
+    from(rootProject.file('..')) {
+        include 'index.html', 'scripts/**', 'styles/**', 'assets/**'
+    }
+    into layout.buildDirectory.dir('reminder-test-site')
+}
+android.sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('reminder-test-site'))
+tasks.configureEach {
+    if (name == 'mergeDebugAndroidTestAssets') dependsOn(testSite)
 }
