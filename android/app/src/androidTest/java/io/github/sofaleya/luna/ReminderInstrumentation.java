@@ -9,14 +9,13 @@ import android.view.ViewGroup;
 import android.webkit.WebView;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import org.json.JSONArray;
-import org.json.JSONObject;
+import android.app.NotificationManager;
+import android.service.notification.StatusBarNotification;
+import android.webkit.WebResourceResponse;
 
 /** Seeds or reads the APK through its real WebView bridge. The host drives SystemUI
  * between invocations, when this test and the application process have exited. */
 public class ReminderInstrumentation extends Instrumentation {
-    private static final String DATE = "2026-11-20";
-    private static final String TARGET = DATE + "/2026-11-01/20//active";
     private String phase;
 
     @Override public void onCreate(Bundle args) {
@@ -31,6 +30,43 @@ public class ReminderInstrumentation extends Instrumentation {
         return answer.poll(10, TimeUnit.SECONDS);
     }
 
+    private void waitFor(WebView web, String condition) throws Exception {
+        long deadline = SystemClock.elapsedRealtime()+30000;
+        while (!"true".equals(evaluate(web,condition))) {
+            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition);
+            SystemClock.sleep(100);
+        }
+    }
+
+    private WebResourceResponse site(android.webkit.WebResourceRequest request) {
+        String path = request.getUrl().getPath();
+        try {
+            if (!"sofaleya.github.io".equals(request.getUrl().getHost()) || !path.startsWith("/luna/"))
+                throw new java.io.FileNotFoundException();
+            String file = path.substring(6);
+            if (file.isEmpty()) file="index.html";
+            String type = file.endsWith(".js") ? "application/javascript" :
+                java.net.URLConnection.guessContentTypeFromName(file);
+            return new WebResourceResponse(type==null?"application/octet-stream":type, null,getContext().getAssets().open(file));
+        } catch (java.io.IOException missing) {
+            return new WebResourceResponse("text/plain","UTF-8",404,"Not found",null,null);
+        }
+    }
+
+    private String postPill(WebView web) throws Exception {
+        String target = new org.json.JSONArray("["+evaluate(web,"doseTarget(today())")+"]").getString(0);
+        String reply = evaluate(web,"pillRequest('save',{state:JSON.stringify(S),eligible:{[doseTarget(today())]:today()},"+
+            "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1}],acknowledged:[]}).error || 'saved'");
+        if (!"\"saved\"".equals(reply)) throw new AssertionError("Save failed: "+reply);
+        return target;
+    }
+
+    private android.app.Notification posted(String tag) {
+        for (StatusBarNotification item : getTargetContext().getSystemService(NotificationManager.class).getActiveNotifications())
+            if (tag.equals(item.getTag())) return item.getNotification();
+        return null;
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -42,36 +78,29 @@ public class ReminderInstrumentation extends Instrumentation {
                 web.stopLoading();
                 android.webkit.WebViewClient production = web.getWebViewClient();
                 web.setWebViewClient(new android.webkit.WebViewClient() {
-                    @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
-                        String html = "<script>onmessage=e=>{if(typeof e.data==='string' && e.data.startsWith('luna-pill/')){"
-                            + "window.session=e.data.substring(10);window.ready=AndroidApp.validPillSession(session);}}</script>";
-                        return new android.webkit.WebResourceResponse("text/html","UTF-8",new java.io.ByteArrayInputStream(
-                            html.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
+                        return site(req);
                     }
                     @Override public void onPageFinished(WebView v,String url) { production.onPageFinished(v,url); }
                 });
                 web.loadUrl("https://sofaleya.github.io/luna/?device-test");
-
             });
-            long deadline = SystemClock.elapsedRealtime()+20000;
-            while (!"true".equals(evaluate(web,"window.ready===true && !!window.session"))) {
-                if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Trusted WebView bridge unavailable");
-                SystemClock.sleep(100);
-            }
+            waitFor(web,"typeof S==='object' && typeof nativeSchedule==='function' && !!window.lunaPillSession");
             if ("seed".equals(phase)) {
-                JSONObject dose = new JSONObject().put("target", TARGET).put("at", System.currentTimeMillis()-1);
-                JSONObject request = new JSONObject().put("state", "{\"taken\":{},\"note\":\"keep\"}")
-                    .put("eligible", new JSONObject().put(TARGET,DATE)).put("items",new JSONArray().put(dose))
-                    .put("acknowledged",new JSONArray());
-                String reply = evaluate(web,"JSON.parse(AndroidApp.pillStorage(session,'save',"+
-                    JSONObject.quote(request.toString())+")).error || 'saved'");
-                if (!"\"saved\"".equals(reply)) throw new AssertionError("Save failed: "+reply);
+                // A foreground click must update both the live WebView and its durable snapshot.
+                evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
+                    "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");
+                String target=postPill(web);
+                long deadline=SystemClock.elapsedRealtime()+30000;
+                while (posted(target)==null && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(100);
+                if (posted(target)==null) throw new AssertionError("Missing pill notification");
+                posted(target).actions[0].actionIntent.send();
+                waitFor(web,"!!S.taken[today()] && blisterStats(packInfo(today())).taken===1");
+                evaluate(web,"delete S.taken[today()];save();render()");
+                postPill(web);
             } else {
-                String saved = evaluate(web,"JSON.parse(JSON.parse(AndroidApp.pillStorage(session,'load','{}')).state)");
-                JSONObject snapshot = new JSONObject(saved);
-                if (!"keep".equals(snapshot.getString("note")) ||
-                    !snapshot.getJSONObject("taken").getJSONObject(DATE).getString("at").endsWith("Z"))
-                    throw new AssertionError("Missing background edit");
+                waitFor(web,"!!S.taken[today()] && S.days[today()].note==='keep' && blisterStats(packInfo(today())).taken===1"+
+                    " && !!document.querySelector('.blister-cell.is-taken') && JSON.parse(localStorage.getItem(KEY)).taken[today()]!==undefined");
             }
             result.putString("result","PASS");
             finish(Activity.RESULT_OK,result);

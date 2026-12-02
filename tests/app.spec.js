@@ -350,6 +350,7 @@ test('APK merges the captured dose after midnight and preserves unrelated edits'
     save();
   },{date,target});
   await page.reload();
+  await expect(page.locator('.hero')).toBeVisible();
   expect(await ev(page,"S.taken['2026-11-20'].at")).toBe('2026-11-20T21:05:00.000Z');
   expect(await ev(page,'S.taken[today()]')).toBeUndefined();
   expect(await ev(page,"S.days['2026-11-20'].note")).toBe('сохранить');

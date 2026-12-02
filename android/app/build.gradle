@@ -54,3 +54,12 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
+
+// Exercise the same Pages files in the emulator before publishing them.
+def testSite = tasks.register('prepareReminderTestSite', Sync) {
+    from(rootProject.file('..')) {
+        include 'index.html', 'scripts/**', 'styles/**', 'assets/**'
+    }
+    into layout.buildDirectory.dir('reminder-test-site')
+}
+android.sourceSets.androidTest.assets.srcDir(testSite)

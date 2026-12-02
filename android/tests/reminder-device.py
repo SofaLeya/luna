@@ -40,7 +40,7 @@ def tap_action():
 phase('seed')
 # Let AlarmManager deliver before evicting the process, without force-stopping the package.
 for _ in range(60):
-    if '2026-11-20/2026-11-01/20//active' in adb('shell', 'dumpsys', 'notification'):
+    if re.search(r'tag=\d{4}-\d{2}-\d{2}/', adb('shell', 'dumpsys', 'notification')):
         break
     time.sleep(1)
 else:
@@ -52,7 +52,7 @@ tap_action()
 for _ in range(30):
     prefs = ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
     state = json.loads(prefs.find("string[@name='state']").text)
-    if '2026-11-20' in state['taken']:
+    if len(state['taken']) == 1:
         break
     time.sleep(1)
 else:
