@@ -17,6 +17,7 @@ import android.webkit.WebResourceResponse;
  * between invocations, when this test and the application process have exited. */
 public class ReminderInstrumentation extends Instrumentation {
     private String phase;
+    private final StringBuffer console = new StringBuffer();
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -33,7 +34,7 @@ public class ReminderInstrumentation extends Instrumentation {
     private void waitFor(WebView web, String condition) throws Exception {
         long deadline = SystemClock.elapsedRealtime()+30000;
         while (!"true".equals(evaluate(web,condition))) {
-            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition);
+            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition+"; "+evaluate(web,"[location.href,navigator.userAgent,typeof loadLunaApp,typeof S,!!window.lunaPillSession]")+"; "+console);
             SystemClock.sleep(100);
         }
     }
@@ -76,6 +77,12 @@ public class ReminderInstrumentation extends Instrumentation {
             WebView web = (WebView)((ViewGroup)content.getChildAt(0)).getChildAt(0);
             runOnMainSync(() -> {
                 web.stopLoading();
+                web.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                        console.append(m.message()).append(" at ").append(m.sourceId()).append(":").append(m.lineNumber()).append("\n");
+                        return true;
+                    }
+                });
                 android.webkit.WebViewClient production = web.getWebViewClient();
                 web.setWebViewClient(new android.webkit.WebViewClient() {
                     @Override public WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {

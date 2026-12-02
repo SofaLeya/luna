@@ -89,9 +89,10 @@ jobs:
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 35
           arch: x86_64
           script: |
             adb install android/app/build/outputs/apk/debug/app-debug.apk
             adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell pm grant io.github.sofaleya.luna android.permission.POST_NOTIFICATIONS
             python3 android/tests/reminder-device.py
