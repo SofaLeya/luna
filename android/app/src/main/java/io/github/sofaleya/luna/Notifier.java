@@ -8,101 +8,213 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-/**
- * Уведомления Луны. Страница присылает список на ближайшие 2 недели
- * (таблетка, "завтра месячные", "последняя активная"), здесь он хранится
- * и ставится один будильник на ближайшее. Сработал - показали, поставили следующий.
- */
-final class Notifier {
-    static final String PREFS = "notif";
-    static final String CHANNEL = "luna";
-    private static final int REQ = 8101;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 
-    private Notifier() {}
+final class Notifier {
+    static final String CHANNEL = "luna";
+    static final long SNOOZE = 15 * 60_000L;
+    static final String TAKE = "luna.take", LATER = "luna.later";
+    private static final long MAX_DELAY = 3 * 3600_000L;
 
     static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return c.getSharedPreferences("notif", Context.MODE_PRIVATE);
     }
 
-    static void save(Context c, String json) {
-        prefs(c).edit().putString("items", json == null ? "[]" : json).apply();
+    private static JSONObject object(Context c, String key) throws JSONException {
+        return new JSONObject(prefs(c).getString(key, "{}"));
+    }
+
+    private static JSONArray items(Context c) throws JSONException {
+        return new JSONArray(prefs(c).getString("items", "[]"));
+    }
+
+    private static void commit(SharedPreferences.Editor editor) {
+        if (!editor.commit()) throw new IllegalStateException("Reminder storage write failed");
+    }
+
+    // Compatibility with a cached page or an older WebView client.
+    static synchronized void save(Context c, String json) {
+        if (prefs(c).contains("state")) return;
+        commit(prefs(c).edit().putString("items", json));
         schedule(c);
     }
 
-    private static PendingIntent pending(Context c) {
-        Intent i = new Intent(c, AlarmReceiver.class);
-        return PendingIntent.getBroadcast(c, REQ, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    static synchronized JSONObject exchange(Context c, String op, JSONObject request) throws JSONException {
+        JSONObject reply = new JSONObject();
+        SharedPreferences p = prefs(c);
+        if ("load".equals(op)) return reply.put("state", p.getString("state", null));
+        JSONObject active = object(c, "active");
+        if ("outstanding".equals(op)) {
+            JSONObject eligible = object(c, "eligible");
+            JSONArray dates = new JSONArray();
+            active.keys().forEachRemaining(key -> {
+                if (eligible.has(key)) dates.put(eligible.optString(key));
+            });
+            return reply.put("dates", dates);
+        }
+        List<String> cancel = new ArrayList<>();
+        if ("clear".equals(op)) {
+            active.keys().forEachRemaining(cancel::add);
+            commit(p.edit().clear());
+        } else if ("save".equals(op)) {
+            JSONObject events = object(c, "events");
+            JSONArray ack = request.getJSONArray("acknowledged");
+            for (int i = 0; i < ack.length(); i++) events.remove(ack.getString(i));
+            if (events.length() > 0) return reply.put("events", events.toJSONArray(events.names()));
+            JSONObject eligible = request.getJSONObject("eligible");
+            JSONArray plan = request.getJSONArray("items"), next = new JSONArray();
+            active.keys().forEachRemaining(key -> {
+                if (!eligible.has(key)) cancel.add(key);
+            });
+            for (String key : cancel) active.remove(key);
+            for (int i = 0; i < plan.length(); i++) {
+                JSONObject item = plan.getJSONObject(i);
+                String target = item.optString("target");
+                JSONObject record = active.optJSONObject(target);
+                if (!target.isEmpty() && (!eligible.has(target) || (record != null && record.optBoolean("deferred")))) continue;
+                next.put(item);
+            }
+            commit(p.edit().putString("state", request.getString("state"))
+                .putString("eligible", eligible.toString()).putString("items", next.toString())
+                .putString("active", active.toString()).putString("events", events.toString()));
+        } else throw new JSONException("Unknown operation");
+        for (String key : cancel) manager(c).cancel(key, 1);
+        schedule(c);
+        return reply;
     }
 
-    private static JSONArray items(Context c) {
+    private static PendingIntent alarm(Context c) {
+        return PendingIntent.getBroadcast(c, 8101, new Intent(c, AlarmReceiver.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static synchronized void schedule(Context c) {
         try {
-            return new JSONArray(prefs(c).getString("items", "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
-        }
+            long next = Long.MAX_VALUE;
+            JSONArray items = items(c);
+            for (int i = 0; i < items.length(); i++) next = Math.min(next, items.getJSONObject(i).getLong("at"));
+            JSONObject active = object(c, "active");
+            for (java.util.Iterator<String> it = active.keys(); it.hasNext();) {
+                long at = active.getJSONObject(it.next()).optLong("wake");
+                if (at > 0) next = Math.min(next, at);
+            }
+            AlarmManager am = c.getSystemService(AlarmManager.class);
+            if (next == Long.MAX_VALUE) am.cancel(alarm(c));
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm(c));
+        } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
-    /** Будильник на ближайшее будущее уведомление. */
-    static void schedule(Context c) {
-        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        long now = System.currentTimeMillis(), next = Long.MAX_VALUE;
-        JSONArray a = items(c);
-        for (int k = 0; k < a.length(); k++) {
-            long at = a.optJSONObject(k) == null ? 0 : a.optJSONObject(k).optLong("at");
-            if (at > now && at < next) next = at;
-        }
-        if (next == Long.MAX_VALUE) {
-            am.cancel(pending(c));
-            return;
-        }
-        // не точный будильник: может прийти на пару минут позже, зато не нужно особое разрешение
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(c));
-    }
-
-    /** Показать всё, чему пора (с запасом в минуту), убрать показанное, поставить следующее. */
-    static void fire(Context c) {
+    static synchronized void fire(Context c) throws JSONException {
         long now = System.currentTimeMillis();
-        JSONArray a = items(c), rest = new JSONArray();
-        for (int k = 0; k < a.length(); k++) {
-            JSONObject o = a.optJSONObject(k);
-            if (o == null) continue;
-            long at = o.optLong("at");
-            if (at <= now + 60_000) {
-                // опоздавшие больше чем на 3 часа (телефон был выключен) не показываем
-                if (now - at < 3 * 3600_000L) show(c, o.optString("id"), o.optString("title"), o.optString("text"));
-            } else rest.put(o);
+        JSONArray queue = items(c), rest = new JSONArray();
+        JSONObject active = object(c, "active"), eligible = object(c, "eligible");
+        JSONObject display = new JSONObject();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.getJSONObject(i);
+            long at = item.getLong("at");
+            if (at > now) { rest.put(item); continue; }
+            if (now-at >= MAX_DELAY) continue;
+            String target = item.optString("target");
+            if (target.isEmpty()) show(c, item, null, null);
+            else if (eligible.has(target)) {
+                if (!active.has(target)) active.put(target, new JSONObject());
+                display.put(target, true);
+            }
         }
-        prefs(c).edit().putString("items", rest.toString()).apply();
+        for (java.util.Iterator<String> it = active.keys(); it.hasNext();) {
+            String key = it.next();
+            JSONObject record = active.getJSONObject(key);
+            long wake = record.optLong("wake");
+            if (wake > 0 && wake <= now) {
+                record.remove("wake");
+                if (now-wake < MAX_DELAY) display.put(key, true);
+            }
+            if (display.has(key)) record.put("token", UUID.randomUUID().toString());
+        }
+        commit(prefs(c).edit().putString("items", rest.toString()).putString("active", active.toString()));
+        for (java.util.Iterator<String> it = display.keys(); it.hasNext();) {
+            String key = it.next();
+            show(c, null, key, active.getJSONObject(key).getString("token"));
+        }
         schedule(c);
     }
 
-    private static void show(Context c, String id, String title, String text) {
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_HIGH));
+    static synchronized void act(Context c, Intent intent) throws JSONException {
+        Uri uri = intent.getData();
+        if (uri == null || uri.getPathSegments().size() != 2) return;
+        String target = uri.getPathSegments().get(0), token = uri.getLastPathSegment();
+        JSONObject active = object(c, "active"), eligible = object(c, "eligible");
+        JSONObject record = active.optJSONObject(target);
+        if (record == null || !eligible.has(target) || !token.equals(record.optString("token"))) return;
+        long now = System.currentTimeMillis();
+        SharedPreferences.Editor edit = prefs(c).edit();
+        if (LATER.equals(intent.getAction())) {
+            record.remove("token");
+            record.put("deferred", true).put("wake", now + SNOOZE);
+        } else if (TAKE.equals(intent.getAction())) {
+            String date = eligible.getString(target);
+            JSONObject state = object(c, "state"), taken = state.getJSONObject("taken");
+            if (!taken.has(date)) {
+                java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.ROOT);
+                iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                taken.put(date, new JSONObject().put("at", iso.format(new java.util.Date(now))));
+                JSONObject events = object(c, "events");
+                events.put(token, new JSONObject().put("target", target).put("date", date).put("at", now).put("token", token));
+                edit.putString("state", state.toString()).putString("events", events.toString());
+            }
+            active.remove(target);
+            eligible.remove(target);
+        } else return;
+        JSONArray queue = items(c), rest = new JSONArray();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.getJSONObject(i);
+            if (!target.equals(item.optString("target"))) rest.put(item);
         }
-        Intent open = new Intent(c, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
-        // на заблокированном экране - только "Луна", без подробностей
-        Notification.Builder pub = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
-        pub.setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle("Луна").setContentText("Новое напоминание");
-        b.setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(new Notification.BigTextStyle().bigText(text))
-            .setContentIntent(pi)
-            .setAutoCancel(true)
+        commit(edit.putString("active", active.toString()).putString("eligible", eligible.toString()).putString("items", rest.toString()));
+        manager(c).cancel(target, 1);
+        schedule(c);
+    }
+
+    private static NotificationManager manager(Context c) { return c.getSystemService(NotificationManager.class); }
+
+    private static PendingIntent action(Context c, String name, String target, String token) {
+        Uri uri = new Uri.Builder().scheme("luna").authority("pill").appendPath(target).appendPath(token).build();
+        Intent i = new Intent(c, AlarmReceiver.class).setAction(name).setData(uri);
+        return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static Notification.Builder builder(Context c) {
+        return Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
+    }
+
+    private static void show(Context c, JSONObject item, String target, String token) throws JSONException {
+        NotificationManager nm = manager(c);
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_HIGH));
+        PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        int icon = R.mipmap.ic_launcher_foreground;
+        Notification.Builder b = builder(c).setSmallIcon(icon).setContentIntent(open).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(pub.build());
-        nm.notify(id.hashCode(), b.build());
+            .setPublicVersion(builder(c).setSmallIcon(icon).setContentTitle("Луна").setContentText("Новое напоминание").build());
+        if (target == null) {
+            b.setContentTitle(item.getString("title")).setContentText(item.getString("text"))
+                .setStyle(new Notification.BigTextStyle().bigText(item.getString("text")));
+            nm.notify(item.getString("id").hashCode(), b.build());
+        } else {
+            b.setContentTitle("Луна").setContentText("Пора выпить таблетку")
+                .addAction(0, "✓ Выпила", action(c, TAKE, target, token))
+                .addAction(0, "Через 15 мин", action(c, LATER, target, token));
+            nm.notify(target, 1, b.build());
+        }
     }
 }

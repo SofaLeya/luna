@@ -319,3 +319,53 @@ test('apk: плашка о новой версии и "Позже"', async ({ pa
   await page.click('#apklater');
   await expect(page.locator('text=Есть новая версия Луны')).toHaveCount(0);
 });
+
+test('APK merges the captured dose after midnight and preserves unrelated edits', async ({page}) => {
+  await page.addInitScript(() => {
+    window.prompt=()=>'session';
+    window.AndroidApp={
+      hasPillActions:()=>true, setSchedule(){}, notificationsAllowed:()=>true, setBars(){},
+      pillStorage(session, op, data){
+        if (op==='load') return JSON.stringify({state:localStorage.getItem('mock-native')});
+        if (op==='outstanding') return '{"dates":[]}';
+        const req=JSON.parse(data);
+        if (window.pending && !req.acknowledged.includes(window.pending.token)) {
+          return JSON.stringify({events:[window.pending]});
+        }
+        window.pending=null;
+        window.plan=req;
+        localStorage.setItem('mock-native',req.state);
+        return '{}';
+      }
+    };
+  });
+  await setup(page,{day:21,prev:false});
+  const date='2026-11-20';
+  await ev(page,"blisterSyncToPillScheme('test');save()");
+  const target=await ev(page,"doseTarget(today())");
+  await page.clock.setFixedTime(new Date('2026-11-20T21:05:00Z'));
+  await page.evaluate(({date,target})=>{
+    window.pending={date,target,at:Date.now(),token:'first'};
+    S.days[date]={note:'сохранить'};
+    save();
+  },{date,target});
+  await page.reload();
+  expect(await ev(page,"S.taken['2026-11-20'].at")).toBe('2026-11-20T21:05:00.000Z');
+  expect(await ev(page,'S.taken[today()]')).toBeUndefined();
+  expect(await ev(page,"S.days['2026-11-20'].note")).toBe('сохранить');
+  expect(await ev(page,'blisterStats(packInfo(today())).taken')).toBe(1);
+});
+
+test('notification targets follow custom schemes, omitted cells and replacement packs', async ({page}) => {
+  await setup(page,{day:1});
+  await ev(page,"Object.assign(P(),{active:2,inactive:1,type:'placebo'});blisterSyncToPillScheme('test')");
+  const placebo=await ev(page,'doseTarget(add(today(),2))');
+  expect(placebo).toMatch(/\/3\/.*placebo$/);
+  await ev(page,"S.blister.slots[2].role='break'");
+  expect(await ev(page,'doseTarget(add(today(),2))')).toBeNull();
+  await ev(page,'P().skip[today()]=true');
+  expect(await ev(page,'doseTarget(add(today(),2))')).not.toBe(placebo);
+  const old=await ev(page,'doseTarget(today())');
+  await ev(page,'startPack(today())');
+  expect(await ev(page,'doseTarget(today())')).not.toBe(old);
+});
