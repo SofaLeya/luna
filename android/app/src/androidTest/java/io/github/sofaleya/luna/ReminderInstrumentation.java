@@ -34,7 +34,9 @@ public class ReminderInstrumentation extends Instrumentation {
     private void waitFor(WebView web, String condition) throws Exception {
         long deadline = SystemClock.elapsedRealtime()+30000;
         while (!"true".equals(evaluate(web,condition))) {
-            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition+"; "+evaluate(web,"[location.href,navigator.userAgent,typeof loadLunaApp,typeof S,!!window.lunaPillSession]")+"; "+console);
+            if (SystemClock.elapsedRealtime()>deadline) throw new AssertionError("Timed out: "+condition+"; "+evaluate(web,"[location.href,navigator.userAgent,typeof loadLunaApp,typeof S,!!window.lunaPillSession]")+"; "+console
+                +"; "+evaluate(web,"typeof S==='undefined' ? null : [S.setup,S.taken,window.nativeSchedule===nativeSchedule,S.blister?.slots?.length,packInfo(today()),doseTarget(today())]")
+                +"; "+Notifier.prefs(getTargetContext()).getAll());
             SystemClock.sleep(100);
         }
     }
