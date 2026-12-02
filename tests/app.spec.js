@@ -322,9 +322,9 @@ test('apk: плашка о новой версии и "Позже"', async ({ pa
 
 test('APK merges the captured dose after midnight and preserves unrelated edits', async ({page}) => {
   await page.addInitScript(() => {
-    window.prompt=()=>'session';
+    window.addEventListener('load',()=>window.postMessage('luna-pill/session','*'));
     window.AndroidApp={
-      hasPillActions:()=>true, setSchedule(){}, notificationsAllowed:()=>true, setBars(){},
+      validPillSession:s=>s==='session',hasPillActions:()=>true, setSchedule(){}, notificationsAllowed:()=>true, setBars(){},
       pillStorage(session, op, data){
         if (op==='load') return JSON.stringify({state:localStorage.getItem('mock-native')});
         if (op==='outstanding') return '{"dates":[]}';

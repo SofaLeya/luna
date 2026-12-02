@@ -121,18 +121,15 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 view.evaluateJavascript(BRIDGE_JS, null);
+                if (lunaPage(url)) {
+                    view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
+                        Uri.parse("https://" + HOST));
+                }
             }
         });
 
         Notifier.prefs(this).registerOnSharedPreferenceChangeListener(pillChanges);
         web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onJsPrompt(WebView view, String url, String message, String data, android.webkit.JsPromptResult result) {
-                if (!"luna-pill/session".equals(message)) return super.onJsPrompt(view, url, message, data, result);
-                result.confirm(lunaPage(url) && lunaPage(view.getUrl()) ? pillSession : "");
-                return true;
-            }
-
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
@@ -271,6 +268,9 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public boolean hasPillActions() { return true; }
+
+        @JavascriptInterface
+        public boolean validPillSession(String value) { return pillSession.equals(value); }
 
         @JavascriptInterface
         public String pillStorage(String session, String operation, String data) {

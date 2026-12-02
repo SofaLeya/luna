@@ -22,7 +22,7 @@ import java.util.UUID;
 final class Notifier {
     static final String CHANNEL = "luna";
     static final long SNOOZE = 15 * 60_000L;
-    static final String TAKE = "luna.take", LATER = "luna.later";
+    static final String TAKE = "luna.take", LATER = "luna.later", DISMISS = "luna.dismiss";
     private static final long MAX_DELAY = 3 * 3600_000L;
 
     static SharedPreferences prefs(Context c) {
@@ -76,8 +76,14 @@ final class Notifier {
                 if (!eligible.has(key)) cancel.add(key);
             });
             for (String key : cancel) active.remove(key);
+            // Android may deliver an inexact alarm late. A schedule refresh
+            // keeps that alarm, but never resurrects one already delivered.
+            JSONArray old = items(c);
+            java.util.Set<String> queued = new java.util.HashSet<>();
+            for (int i = 0; i < old.length(); i++) queued.add(identity(old.getJSONObject(i)));
             for (int i = 0; i < plan.length(); i++) {
                 JSONObject item = plan.getJSONObject(i);
+                if (item.optBoolean("onlyIfQueued") && !queued.contains(identity(item))) continue;
                 String target = item.optString("target");
                 JSONObject record = active.optJSONObject(target);
                 if (!target.isEmpty() && (!eligible.has(target) || (record != null && record.optBoolean("deferred")))) continue;
@@ -90,6 +96,10 @@ final class Notifier {
         for (String key : cancel) manager(c).cancel(key, 1);
         schedule(c);
         return reply;
+    }
+
+    private static String identity(JSONObject item) {
+        return item.optString("id") + ":" + item.optLong("at") + ":" + item.optString("target");
     }
 
     private static PendingIntent alarm(Context c) {
@@ -138,12 +148,23 @@ final class Notifier {
                 record.remove("wake");
                 if (now-wake < MAX_DELAY) display.put(key, true);
             }
-            if (display.has(key)) record.put("token", UUID.randomUUID().toString());
+            if (display.has(key)) record.put("token", UUID.randomUUID().toString()).put("posted", now);
         }
         commit(prefs(c).edit().putString("items", rest.toString()).putString("active", active.toString()));
         for (java.util.Iterator<String> it = display.keys(); it.hasNext();) {
             String key = it.next();
             show(c, null, key, active.getJSONObject(key).getString("token"));
+        }
+        schedule(c);
+    }
+
+    static synchronized void restoreAfterBoot(Context c) throws JSONException {
+        JSONObject active = object(c, "active");
+        for (java.util.Iterator<String> it = active.keys(); it.hasNext();) {
+            String key = it.next();
+            JSONObject record = active.getJSONObject(key);
+            if (record.has("token") && System.currentTimeMillis()-record.optLong("posted") < MAX_DELAY)
+                show(c, null, key, record.getString("token"));
         }
         schedule(c);
     }
@@ -157,6 +178,11 @@ final class Notifier {
         if (record == null || !eligible.has(target) || !token.equals(record.optString("token"))) return;
         long now = System.currentTimeMillis();
         SharedPreferences.Editor edit = prefs(c).edit();
+        if (DISMISS.equals(intent.getAction())) {
+            active.remove(target);
+            commit(edit.putString("active", active.toString()));
+            return;
+        }
         if (LATER.equals(intent.getAction())) {
             record.remove("token");
             record.put("deferred", true).put("wake", now + SNOOZE);
@@ -212,6 +238,7 @@ final class Notifier {
             nm.notify(item.getString("id").hashCode(), b.build());
         } else {
             b.setContentTitle("Луна").setContentText("Пора выпить таблетку")
+                .setDeleteIntent(action(c, DISMISS, target, token))
                 .addAction(0, "✓ Выпила", action(c, TAKE, target, token))
                 .addAction(0, "Через 15 мин", action(c, LATER, target, token));
             nm.notify(target, 1, b.build());

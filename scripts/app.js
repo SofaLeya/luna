@@ -12,7 +12,7 @@ const PRESETS=[
 ];
 // Only the APK advertises the origin-checked, synchronous WebView bridge.
 const pillBridge=!!window.AndroidApp?.hasPillActions;
-const pillSession=pillBridge ? window.prompt('luna-pill/session','') : '';
+const pillSession=window.lunaPillSession;
 function pillRequest(operation, payload) {
   const reply=JSON.parse(AndroidApp.pillStorage(pillSession, operation, JSON.stringify(payload || {})));
   if (!reply || reply.error) throw new Error('Android storage unavailable');
@@ -607,7 +607,7 @@ function markPill(k){
   else toast('Отмечено ✓',()=>{delete S.taken[k];save();render()});
 }
 function startPack(k){
-  P().packIds={...P().packIds,[k]:crypto.randomUUID()};
+  P().packIds={...P().packIds,[k]:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')};
   P().packs=P().packs.filter(p=>p!==k);P().packs.push(k);P().packs.sort();
   if(P().stock!==null&&P().stock>0)P().stock--;
   save();render();toast('Новая пачка с '+fmt(k));
@@ -1100,7 +1100,8 @@ function nativeSchedule(){
       if (target && !S.taken[date]) eligible[target]=date;
     }
   }
-  for(let i=0;S.setup&&i<30;i++){
+  const cutoff=pillBridge ? now-3*36e5 : now;
+  for(let i=pillBridge?-1:0;S.setup&&i<30;i++){
     const k=add(t,i);
     if(S.mode==='pill'){
       const pi=packInfo(k);
@@ -1109,16 +1110,17 @@ function nativeSchedule(){
         eligible[target]=k;
         const at=schedAt(k).getTime();
         const pill={target, title:'Луна', text:'Пора выпить таблетку'};
-        if(at>now)out.push({...pill,id:'p'+k,at});
-        if(N.again&&at+2*36e5>now)out.push({...pill,id:'p2'+k,at:at+2*36e5});
+        if(at>cutoff)out.push({...pill,id:'p'+k,at});
+        if(N.again&&at+2*36e5>cutoff)out.push({...pill,id:'p2'+k,at:at+2*36e5});
       }
-      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>now)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
+      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>cutoff)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
     }
-    if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>now)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
+    if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
   }
   if (!pillBridge) { AndroidApp.setSchedule(JSON.stringify(out)); return; }
   // An action can land between a manual edit and this save. Android returns
   // unacknowledged edits before accepting a replacement snapshot.
+  for (const item of out) if (item.at<=now) item.onlyIfQueued=true;
   const acknowledged=[];
   for (;;) {
     const reply=pillRequest('save',{state:JSON.stringify(S),items:out,eligible,acknowledged});
@@ -1126,7 +1128,8 @@ function nativeSchedule(){
     for (const event of reply.events) {
       acknowledged.push(event.token);
       if (doseTarget(event.date)!==event.target) continue;
-      if (!S.taken[event.date]) S.taken[event.date]={at:new Date(event.at).toISOString()};
+      const previous=S.taken[event.date];
+      if (!previous || Date.parse(previous.at)>event.at) S.taken[event.date]={at:new Date(event.at).toISOString()};
       delete eligible[event.target];
       if (ydOn()) ydSet({chg:Date.now()});
     }
@@ -1460,5 +1463,6 @@ setTimeout(lunaCheckUpdates,4000);
 setInterval(lunaCheckUpdates,20*60*1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)lunaCheckUpdates()});
 if('serviceWorker' in navigator&&window.isSecureContext){
-  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{}));
+  const register=()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+  if(document.readyState==='complete')register();else window.addEventListener('load',register);
 }

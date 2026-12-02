@@ -7,6 +7,12 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {
-        Notifier.schedule(c);
+        if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+            try {
+                Notifier.restoreAfterBoot(c);
+            } catch (org.json.JSONException e) {
+                android.util.Log.e("Luna", "Invalid reminder state", e);
+            }
+        } else Notifier.schedule(c);
     }
 }

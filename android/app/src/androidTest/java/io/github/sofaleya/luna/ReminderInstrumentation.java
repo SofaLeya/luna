@@ -40,9 +40,18 @@ public class ReminderInstrumentation extends Instrumentation {
             WebView web = (WebView)((ViewGroup)content.getChildAt(0)).getChildAt(0);
             runOnMainSync(() -> {
                 web.stopLoading();
-                web.loadDataWithBaseURL("https://sofaleya.github.io/luna/",
-                    "<script>window.session=prompt('luna-pill/session','');window.ready=true;</script>",
-                    "text/html", "UTF-8", null);
+                android.webkit.WebViewClient production = web.getWebViewClient();
+                web.setWebViewClient(new android.webkit.WebViewClient() {
+                    @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
+                        String html = "<script>onmessage=e=>{if(typeof e.data==='string' && e.data.startsWith('luna-pill/')){"
+                            + "window.session=e.data.substring(10);window.ready=AndroidApp.validPillSession(session);}}</script>";
+                        return new android.webkit.WebResourceResponse("text/html","UTF-8",new java.io.ByteArrayInputStream(
+                            html.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    }
+                    @Override public void onPageFinished(WebView v,String url) { production.onPageFinished(v,url); }
+                });
+                web.loadUrl("https://sofaleya.github.io/luna/?device-test");
+
             });
             long deadline = SystemClock.elapsedRealtime()+20000;
             while (!"true".equals(evaluate(web,"window.ready===true && !!window.session"))) {
