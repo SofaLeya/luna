@@ -39,7 +39,7 @@ jobs:
       # Если в секретах есть ключ - подписываем им (тогда новые версии ставятся поверх старой).
       # Если нет - собираем с временным ключом, apk всё равно ставится.
       - name: Достать ключ подписи
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
@@ -54,14 +54,14 @@ jobs:
         working-directory: android
         env:
           SIGNING_STORE: ${{ runner.temp }}/release.jks
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.SIGNING_PASSWORD || '' }}
         run: gradle --no-daemon testDebugUnitTest assembleRelease
 
       - name: Переименовать
         run: cp android/app/build/outputs/apk/release/app-release.apk luna.apk
 
       - name: Выложить в Releases
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk
