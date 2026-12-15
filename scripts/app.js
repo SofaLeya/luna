@@ -87,29 +87,79 @@ function packInfo(k){
 }
 function schedAt(k){const[h,m]=P().time.split(':').map(Number);const d=parse(k);d.setHours(h,m,0,0);return d}
 function lateH(k){const t=S.taken[k];if(!t)return null;return (new Date(t.at)-schedAt(k))/36e5}
-function predBleed(k){
-  if(S.mode==='pill'){
-    if(P().inactive<1)return false;
-    const pi=packInfo(k);if(!pi)return false;
-    const first=P().packs.slice().sort()[0];
-    const prev=packInfo(add(pi.start,-1));
-    for(const q of [pi,prev]){
-      if(!q||q.skipped)continue;const st=q.start;
-      if(st<first)continue;
-      const d=diff(add(st,P().active-1+C().after),k);
-      if(d>=0&&d<C().dur)return true;
+// Learn only from recorded withdrawal episodes, one onset per real hormone-free interval.
+function withdrawalOwner(k){
+  const pi=packInfo(k);
+  if(!pi||P().inactive<1)return null;
+  if(!pi.active&&!pi.skipped)return pi;
+  if(pi.day>5)return null;
+  const prev=packInfo(add(pi.start,-1));
+  return prev&&!prev.active&&!prev.skipped?prev:null;
+}
+function pillBleedEstimate(){
+  const owners=new Map();
+  if(S.mode==='pill'&&P().inactive>0){
+    for(const e of episodes()){
+      if(e.start>today()||e.max<2)continue;
+      const q=withdrawalOwner(e.start);
+      if(!q||owners.has(q.start))continue;
+      const offset=diff(add(q.start,P().active-1),e.start);
+      if(offset>=1&&offset<=P().inactive+5)owners.set(q.start,offset);
     }
-    return false;
   }
+  const offsets=[...owners.values()].slice(-6).sort((a,b)=>a-b);
+  const fallback=Math.max(1,Math.min(6,Number(C().after)||2));
+  if(offsets.length<3)return {after:fallback,min:fallback,max:fallback,count:offsets.length,personal:false,owners};
+  const m=Math.floor(offsets.length/2);
+  const after=offsets.length%2?offsets[m]:Math.round((offsets[m-1]+offsets[m])/2);
+  return {after,min:offsets[0],max:offsets[offsets.length-1],count:offsets.length,personal:true,owners};
+}
+function pillBleedDates(q,estimate){
+  if(!q||q.skipped||P().inactive<1)return null;
+  const rest=packInfo(add(q.start,P().active));
+  if(!rest||rest.start!==q.start||rest.active)return null;
+  const last=add(q.start,P().active-1);
+  return {owner:q.start,date:add(last,estimate.after),from:add(last,estimate.min),to:add(last,estimate.max),end:q.end};
+}
+function pillBleedCandidates(k,estimate){
+  const pi=packInfo(k);
+  if(!pi)return [];
+  return [pi,packInfo(add(pi.start,-1))].map(q=>pillBleedDates(q,estimate)).filter(Boolean);
+}
+function pillBleedWindow(k,estimate=pillBleedEstimate()){
+  return pillBleedCandidates(k,estimate).find(x=>{
+    const d=diff(x.date,k);
+    return d>=0&&d<C().dur;
+  })||null;
+}
+function predBleed(k,estimate){
+  if(S.mode==='pill')return !!pillBleedWindow(k,estimate);
+
   const n=natural();if(!n.next)return false;
   for(let i=0;i<15;i++){const d=diff(add(n.next,i*n.avg),k);if(d<0)break;if(d<n.len)return true}
   return false;
 }
 function nextPack(k){const pi=packInfo(k);return pi?add(pi.end,1):null}
-function nextBleedStart(k){
+function nextBleedStart(k,estimate){
   if(S.mode!=='pill')return natural().next;
-  for(let i=0;i<70;i++){const x=add(k,i);if(predBleed(x)&&!predBleed(add(x,-1)))return x}
+  estimate=estimate||pillBleedEstimate();
+  for(let i=0;i<70;i++){
+    const x=add(k,i);
+    const match=pillBleedCandidates(x,estimate).find(q=>q.date===x&&!estimate.owners.has(q.owner));
+    if(match)return x;
+  }
   return null;
+}
+function pillHeroForecast(t){
+  if(P().inactive<1)return null;
+  const estimate=pillBleedEstimate();
+  const candidates=pillBleedCandidates(t,estimate).filter(x=>!estimate.owners.has(x.owner));
+  // Do not jump to the next pack just because the estimated onset has passed.
+  const current=candidates.filter(x=>x.from<=t&&(t<=x.to||t<=x.end||t<=add(x.date,Math.max(0,C().dur-1))))
+    .sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const next=nextBleedStart(t,estimate);
+  const forecast=current||(next&&pillBleedCandidates(next,estimate).find(x=>x.date===next&&!estimate.owners.has(x.owner)));
+  return forecast?{...forecast,estimate}:null;
 }
 function missedActive(){
   // пропущенные активные таблетки в текущей и прошлой пачке (до вчера), не раньше первой пачки
@@ -172,9 +222,17 @@ function hero(t){
     const n=S.mode==='natural'?natural():null;
     const late=n&&n.next&&n.next<t?diff(n.next,t):0;
     const ns=nextBleedStart(t);
+    const pf=S.mode==='pill'?pillHeroForecast(t):null;
     if(late>0)h+=`<div class="hb">задержка ${D(late)}</div><div class="hs">ждали ${fmtW(n.next)}</div>`;
-    else if(predBleed(t))h+=`<div class="hb">ждём сейчас</div><div class="hs">по прогнозу ожидаются в эти дни</div>`;
-    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">через ${D(d)}</div><div class="hs">~ ${fmtW(ns)}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
+    else if(pf){
+      const d=diff(t,pf.date),pi=packInfo(t);
+      const status=d===0?'сегодня':d===1?'завтра':d>1?'через '+D(d):'на '+D(-d)+' позже';
+      const range=pf.from!==pf.to?' · '+fmtShort(pf.from)+'–'+fmtShort(pf.to):'';
+      const basis=pf.estimate.personal?'по истории':'по настройкам';
+      h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`;
+    }
+    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}</div>`;
+    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">не ожидаются</div><div class="hs">пьёшь без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
     h+=`<div class="row hbtn"><button class="btn main sm2" data-start>Начало месячных</button></div>`;
@@ -406,15 +464,14 @@ function openVisit(){
 }
 
 function bleedOwner(k){
-  if(S.mode!=='pill'||P().inactive<1)return null;
-  const pi=packInfo(k);if(!pi)return null;
-  for(const q of [pi,packInfo(add(pi.start,-1))]){if(!q||q.skipped)continue;const d=diff(add(q.start,P().active-1+C().after),k);if(d>=0&&d<C().dur)return q.start}
-  return null;
+  return S.mode==='pill'?pillBleedWindow(k)?.owner||null:null;
 }
 function forecast(n){
-  const out=[],t=today(),end=add(t,300);let prev=predBleed(add(t,-1)),cnt=0;
+  const out=[],t=today(),end=add(t,300),estimate=S.mode==='pill'?pillBleedEstimate():null;let prev=predBleed(add(t,-1),estimate),cnt=0;
   for(let k=t;k<=end&&cnt<n;k=add(k,1)){
-    const pb=predBleed(k);if(pb&&!prev){out.push({t:'p',k});cnt++}prev=pb;
+    const pb=predBleed(k,estimate);
+    const start=estimate?pillBleedCandidates(k,estimate).some(x=>x.date===k&&!estimate.owners.has(x.owner)):pb&&!prev;
+    if(start){out.push({t:'p',k});cnt++}prev=pb;
     if(S.mode==='pill'&&k>t){const pi=packInfo(k);if(pi&&pi.day===1)out.push({t:'n',k,sk:pi.skipped})}
   }
   return out;
@@ -806,7 +863,7 @@ function cycBlock(mode,c){
   <label class="row" style="margin-top:10px;gap:10px;font-size:14px"><input type="checkbox" id="cauto" ${c.auto?'checked':''} style="width:20px;height:20px"> Подстраивать по моей истории, когда наберётся 2+ цикла${natural().hist?' (сейчас в среднем '+natural().hist+')':''}</label></div>`;
   h+=`<div class="${mode==='pill'?'':'hide'} dim sm" data-for="pill" style="margin-top:6px">На КОК цикл = одна пачка (${L()} дней), поэтому длину цикла задаёт схема ниже.</div>`;
   h+=`<label class="f">Месячные длятся</label>${stepper('dur',c.dur,1,10,U.dur(c.dur))}`;
-  h+=`<div class="${mode==='pill'?'':'hide'}" data-for="pill"><label class="f">Начинаются через ... после последней активной таблетки</label>${stepper('after',c.after,1,6,U.after(c.after))}</div>`;
+  h+=`<div class="${mode==='pill'?'':'hide'}" data-for="pill"><label class="f">Ориентир: через ... после последней активной таблетки</label>${stepper('after',c.after,1,6,U.after(c.after))}</div>`;
   return h;
 }
 function setRow(label,control){return `<div class="set-row"><span class="set-lab">${label}</span><div class="set-val">${control}</div></div>`}
@@ -860,7 +917,7 @@ function settingsCycleBody(){
   </div>
   <div data-for="pill" class="${mode==='pill'?'':'hide'} dim sm set-note">На КОК длину цикла задаёт схема пачки (${L()} дн.).</div>
   ${setRow('Месячные длятся',stepper('dur',c.dur,1,10,U.dur(c.dur)))}
-  <div data-for="pill" class="${mode==='pill'?'':'hide'}">${setRow('Через … после активных',stepper('after',c.after,1,6,U.after(c.after)))}</div>
+  <div data-for="pill" class="${mode==='pill'?'':'hide'}">${setRow('Через … после активных',stepper('after',c.after,1,6,U.after(c.after)))}<div class="dim sm set-note">Ориентир, пока нет 3 отмеченных кровотечений в перерывах. Затем прогноз по последним 3–6 записям.</div></div>
   <div id="pillset" class="${mode==='pill'?'':'hide'}">
     ${setRow('Препарат',`<input id="pn" value="${esc(p.name)}" aria-label="Название препарата">`)}
     ${setRow('Схема',`<select id="ps" aria-label="Схема приёма">${sch}</select>`)}
