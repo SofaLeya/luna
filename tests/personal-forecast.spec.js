@@ -54,10 +54,10 @@ test('only latest six distinct real withdrawal episodes; no spotting, breakthrou
   await page.evaluate(() => {
     const current=packInfo(today()).start;
     S.days[add(current,9)]={flow:3}; // mid-active breakthrough
-    S.days[add(current,20)]={flow:3}; // future
+    S.days[add(current,23)]={flow:3}; // future withdrawal onset
     const older=add(current,-28);
     S.days[add(older,25)]={flow:1}; // spotting after an actual episode
-    S.days[add(older,26)]={flow:3}; // second episode in same pack
+    S.days[add(older,27)]={flow:3}; // second episode in same pack
     save();render();
   });
   expect(await estimate(page)).toEqual({after:3,min:2,max:4,count:6,personal:true});
