@@ -331,7 +331,8 @@ function cycStats(){
   return{rows,avgC:last.length?Math.round(last.reduce((a,r)=>a+r.cyc,0)/last.length):null,avgP:done.length?Math.round(done.reduce((a,r)=>a+r.e.n,0)/done.length):null,nC:last.length};
 }
 function statsView(){
-  const cs=cycStats(), next=forecast(1).find(event=>event.t==='p');
+  const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null;
+  const next=current?{k:current.date}:forecast(1).find(event=>event.t==='p');
   const duration=n=>n+' '+plural(n,'день','дня','дней');
   return `<section class="card cycle-summary"><h2>Мой цикл</h2>
     <div class="stat">
@@ -1155,6 +1156,7 @@ function nativeSchedule(){
   if(!APP)return;
   const eligible={};
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{}),out=[],t=today(),now=Date.now();
+  const estimate=S.mode==='pill'?pillBleedEstimate():null;
   if (pillBridge && S.setup && N.pill) {
     for (const date of pillRequest('outstanding').dates) {
       const target=doseTarget(date);
@@ -1176,7 +1178,9 @@ function nativeSchedule(){
       }
       if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>cutoff)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
     }
-    if(N.period&&predBleed(add(k,1))&&!predBleed(k)&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
+    const tomorrow=add(k,1);
+    const periodTomorrow=N.period&&(estimate?pillBleedCandidates(tomorrow,estimate).some(x=>x.date===tomorrow&&!estimate.owners.has(x.owner)):predBleed(tomorrow)&&!predBleed(k));
+    if(periodTomorrow&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
   }
   if (!pillBridge) {
     try { AndroidApp.setSchedule(JSON.stringify(out)); } catch (e) {}
