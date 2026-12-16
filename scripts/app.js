@@ -96,6 +96,36 @@ function withdrawalOwner(k){
   const prev=packInfo(add(pi.start,-1));
   return prev&&!prev.active&&!prev.skipped?prev:null;
 }
+// Historical period starts are also available after a My Calendar import, even
+// when Luna has no recorded pill packs for those months. Only use consecutive
+// plausible intervals, so an old gap cannot masquerade as a normal cycle.
+function cycleHistory(starts, windowSize=C().historyWindow){
+  const intervals=[];
+  for(let i=1;i<starts.length;i++){
+    const days=diff(starts[i-1],starts[i]);
+    if(days>=15&&days<=60)intervals.push(days);
+    else intervals.length=0;
+  }
+  const last=windowSize==='all'?intervals:intervals.slice(-(windowSize==='1'?1:3));
+  if(!last.length)return null;
+  const avg=Math.round(last.reduce((a,b)=>a+b,0)/last.length);
+  return {avg,min:Math.min(...last),max:Math.max(...last),count:last.length};
+}
+function importedBleedEstimate(owners){
+  const first=[...P().packs].sort()[0];
+  if(!first||!P().inactive)return null;
+  const starts=episodes().filter(e=>e.max>=2&&e.start<first&&e.start<=today()).map(e=>e.start);
+  const h=cycleHistory(starts);
+  if(!h)return null;
+  const last=starts[starts.length-1],activeEnd=add(first,P().active-1);
+  // Project the next onset once from the previous period, not from today.
+  // Transfer the inferred offset only if it fits the known pill schedule.
+  const after=diff(activeEnd,add(last,h.avg)),limit=P().inactive+5;
+  if(after<1||after>limit)return null;
+  return {after,min:Math.max(1,Math.min(after-1,diff(activeEnd,add(last,h.min)))),
+    max:Math.min(limit,Math.max(after+1,diff(activeEnd,add(last,h.max)))),
+    count:h.count,personal:true,source:'cycle',owners};
+}
 function pillBleedEstimate(){
   const owners=new Map();
   if(S.mode==='pill'&&P().inactive>0){
@@ -109,10 +139,15 @@ function pillBleedEstimate(){
   }
   const offsets=[...owners.values()].slice(-6).sort((a,b)=>a-b);
   const fallback=Math.max(1,Math.min(6,Number(C().after)||2));
-  if(offsets.length<3)return {after:fallback,min:fallback,max:fallback,count:offsets.length,personal:false,owners};
+  if(!offsets.length)return importedBleedEstimate(owners)||
+    {after:fallback,min:fallback,max:fallback,count:0,personal:false,owners};
   const m=Math.floor(offsets.length/2);
   const after=offsets.length%2?offsets[m]:Math.round((offsets[m-1]+offsets[m])/2);
-  return {after,min:offsets[0],max:offsets[offsets.length-1],count:offsets.length,personal:true,owners};
+  // Even one known withdrawal onset is more relevant than the generic setting.
+  // A single observation is not a precise prediction: show a small range.
+  const min=offsets.length===1?Math.max(1,after-1):offsets[0];
+  const max=offsets.length===1?Math.min(P().inactive+5,after+1):offsets[offsets.length-1];
+  return {after,min,max,count:offsets.length,personal:true,source:'withdrawal',owners};
 }
 function pillBleedDates(q,estimate){
   if(!q||q.skipped||P().inactive<1)return null;
@@ -129,7 +164,7 @@ function pillBleedCandidates(k,estimate){
 function pillBleedWindow(k,estimate=pillBleedEstimate()){
   return pillBleedCandidates(k,estimate).find(x=>{
     const d=diff(x.date,k);
-    return d>=0&&d<C().dur;
+    return !estimate.owners.has(x.owner)&&d>=0&&d<C().dur;
   })||null;
 }
 function predBleed(k,estimate){
@@ -186,14 +221,12 @@ function episodes(){
   return eps;
 }
 function natural(){
-  const eps=episodes().filter(e=>e.max>=2);
-  const st=eps.map(e=>e.start);
-  const cyc=[];for(let i=1;i<st.length;i++){const c=diff(st[i-1],st[i]);if(c>=15&&c<=60)cyc.push(c)}
-  const last=cyc.slice(-6);
-  const hist=last.length?Math.round(last.reduce((a,b)=>a+b,0)/last.length):null;
-  const avg=C().auto&&last.length>=2?hist:C().len;
+  const st=episodes().filter(e=>e.max>=2&&e.start<=today()).map(e=>e.start);
+  const h=cycleHistory(st),hist=h?.avg??null;
+  const personal=!!(C().auto&&h);
+  const avg=personal?hist:C().len;
   const lastStart=st[st.length-1]||null;
-  return{avg,len:C().dur,next:lastStart?add(lastStart,avg):null,lastStart,count:cyc.length,hist};
+  return{avg,len:C().dur,next:lastStart?add(lastStart,avg):null,lastStart,count:h?.count||0,hist,personal};
 }
 function starts(){return episodes().filter(e=>e.max>=2).map(e=>e.start)}
 let _st=null;
@@ -228,11 +261,11 @@ function hero(t){
       const d=diff(t,pf.date),pi=packInfo(t);
       const status=d===0?'сегодня':d===1?'завтра':d>1?'через '+D(d):'на '+D(-d)+' позже';
       const range=pf.from!==pf.to?' · '+fmtShort(pf.from)+'–'+fmtShort(pf.to):'';
-      const basis=pf.estimate.personal?'по истории':'по настройкам';
+      const basis=pf.estimate.source==='cycle'?'по истории цикла':pf.estimate.personal?'по истории':'по настройкам';
       h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`;
     }
-    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}</div>`;
-    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
+    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${n.personal?'<br>по истории цикла':''}</div>`;
+    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">не ожидаются</div><div class="hs">пьёшь без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
     h+=`<div class="row hbtn"><button class="btn main sm2" data-start>Начало месячных</button></div>`;
@@ -858,10 +891,14 @@ function skipBtn(pi,t){return packSkipCtrl(pi,t)}
 function stepper(id,v,min,max,unit){return `<div class="step" data-id="${id}" data-min="${min}" data-max="${max}"><button type="button" data-d="-1">−</button><b>${v}</b><span class="mut">${unit}</span><button type="button" data-d="1">+</button></div>`}
 function bindSteppers(root,obj,units){root.querySelectorAll('.step').forEach(st=>st.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const id=st.dataset.id;obj[id]=Math.min(+st.dataset.max,Math.max(+st.dataset.min,obj[id]+ +b.dataset.d));st.querySelector('b').textContent=obj[id];if(units[id])st.querySelector('span').textContent=units[id](obj[id])}))}
 const U={len:n=>plural(n,'день','дня','дней'),dur:n=>plural(n,'день','дня','дней'),after:n=>plural(n,'день','дня','дней')};
+function historyWindowControl(c){
+  const value=c.historyWindow==='1'||c.historyWindow==='all'?c.historyWindow:'3';
+  return `<select id="history-window" aria-label="Период для расчёта по истории">${[['1','Последний цикл'],['3','Последние 3 цикла'],['all','Вся история']].map(([id,label])=>`<option value="${id}" ${value===id?'selected':''}>${label}</option>`).join('')}</select>`;
+}
 function cycBlock(mode,c){
   let h=`<h4>Цикл и месячные</h4>`;
   h+=`<div class="${mode==='natural'?'':'hide'}" data-for="natural"><label class="f">Длина цикла (от начала одних месячных до начала следующих)</label>${stepper('len',c.len,18,45,U.len(c.len))}
-  <label class="row" style="margin-top:10px;gap:10px;font-size:14px"><input type="checkbox" id="cauto" ${c.auto?'checked':''} style="width:20px;height:20px"> Подстраивать по моей истории, когда наберётся 2+ цикла${natural().hist?' (сейчас в среднем '+natural().hist+')':''}</label></div>`;
+  <label class="row" style="margin-top:10px;gap:10px;font-size:14px"><input type="checkbox" id="cauto" ${c.auto?'checked':''} style="width:20px;height:20px"> Подстраивать по моей истории${natural().hist?' (сейчас в среднем '+natural().hist+')':''}</label></div>`;
   h+=`<div class="${mode==='pill'?'':'hide'} dim sm" data-for="pill" style="margin-top:6px">На КОК цикл = одна пачка (${L()} дней), поэтому длину цикла задаёт схема ниже.</div>`;
   h+=`<label class="f">Месячные длятся</label>${stepper('dur',c.dur,1,10,U.dur(c.dur))}`;
   h+=`<div class="${mode==='pill'?'':'hide'}" data-for="pill"><label class="f">Ориентир: через ... после последней активной таблетки</label>${stepper('after',c.after,1,6,U.after(c.after))}</div>`;
@@ -918,7 +955,8 @@ function settingsCycleBody(){
   </div>
   <div data-for="pill" class="${mode==='pill'?'':'hide'} dim sm set-note">На КОК длину цикла задаёт схема пачки (${L()} дн.).</div>
   ${setRow('Месячные длятся',stepper('dur',c.dur,1,10,U.dur(c.dur)))}
-  <div data-for="pill" class="${mode==='pill'?'':'hide'}">${setRow('Через … после активных',stepper('after',c.after,1,6,U.after(c.after)))}<div class="dim sm set-note">Ориентир, пока нет 3 отмеченных кровотечений в перерывах. Затем прогноз по последним 3–6 записям.</div></div>
+  <div data-for="pill" class="${mode==='pill'?'':'hide'}">${setRow('Через … после активных',stepper('after',c.after,1,6,U.after(c.after)))}<div class="dim sm set-note">По отмеченным кровотечениям в перерывах учимся сразу. Если их ещё нет, используем среднюю длину цикла, когда она подходит к схеме. Иначе - этот ориентир.</div></div>
+  ${setRow('Средняя длина цикла',historyWindowControl(c))}
   <div id="pillset" class="${mode==='pill'?'':'hide'}">
     ${setRow('Препарат',`<input id="pn" value="${esc(p.name)}" aria-label="Название препарата">`)}
     ${setRow('Схема',`<select id="ps" aria-label="Схема приёма">${sch}</select>`)}
@@ -992,6 +1030,8 @@ function openSettings(){
     const cauto=sh.querySelector('#cauto');
     if(cauto)cauto.onchange=()=>{const prev=C().auto;C().auto=cauto.checked;persist({msg:'Сохранено',undo:()=>{C().auto=prev;cauto.checked=prev;persist()}})};
 
+    const hw=sh.querySelector('#history-window');
+    if(hw)hw.onchange=()=>{C().historyWindow=hw.value;persist()};
     const pn=sh.querySelector('#pn'),pt=sh.querySelector('#pt');
     if(pn){const commit=()=>{const prev=P().name;const next=pn.value.trim()||'КОК';if(next===prev)return;P().name=next;persist({msg:'Название сохранено',undo:()=>{P().name=prev;pn.value=prev;persist()}})};pn.addEventListener('change',commit);pn.addEventListener('blur',commit)}
     if(pt){const commit=()=>{const prev=P().time;const next=pt.value||'21:00';if(next===prev)return;P().time=next;persist({msg:'Время сохранено',undo:()=>{P().time=prev;pt.value=prev;persist()}})};pt.addEventListener('change',commit)}
