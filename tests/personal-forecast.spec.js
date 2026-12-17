@@ -201,3 +201,57 @@ test('import history never creates a bleed forecast in a skipped interval or con
   expect(await page.evaluate(()=>nextBleedStart(today()))).toBe(null);
   await expect(page.locator('.hero .hb')).toHaveText('не ожидаются');
 });
+
+
+test('one tap confirms today, fills five days and immediately forecasts the following months (24+4)', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-12-17T10:00:00+03:00'));
+  await page.evaluate(() => {
+    Object.assign(P(), {active:24,inactive:4,packs:['2026-11-22'],skip:{}});
+    S.days={}; S.ended={}; S.autoPeriodDays={};
+    C().dur=5; C().after=2;
+    S.days['2026-12-17']={note:'Моя заметка',sym:['Боль']};
+    save();render();
+  });
+  const future = ['2026-12-17','2026-12-18','2026-12-19','2026-12-20','2026-12-21'];
+  const checkPred = async (days) => {
+    for(const k of days) await expect(page.locator('[data-cal-day="'+k+'"]')).toHaveClass(/\bpred\b/);
+  };
+  await expect(page.locator('.hero .hb')).toHaveText('сегодня');
+  await page.click('[data-tab=cal]');
+  await checkPred(future);
+  await page.click('#nm');
+  await checkPred(['2027-01-14','2027-01-15','2027-01-16','2027-01-17','2027-01-18']);
+  await page.click('#nm');
+  await checkPred(['2027-02-11','2027-02-12','2027-02-13','2027-02-14','2027-02-15']);
+  expect(await page.evaluate(()=>Object.values(S.days).filter(x=>x.flow>0).length)).toBe(0);
+  await page.click('[data-tab=today]');
+  await page.click('[data-start]');
+  await expect(page.locator('.hero .hb')).toHaveText('1-й день');
+  await expect(page.locator('.cycle-dial')).toHaveText('1');
+  expect(await page.evaluate(()=>nextBleedStart(today()))).toBe('2027-01-14');
+  await expect(page.locator('.hero .hs')).toContainText('след. менст.');
+  expect(await page.evaluate(dates=>dates.map(k=>S.days[k]?.flow),future)).toEqual([3,2,2,2,2]);
+  expect(await page.evaluate(()=>S.days['2026-12-17'].note)).toBe('Моя заметка');
+  expect(await page.evaluate(()=>Object.keys(S.autoPeriodDays).length)).toBe(5);
+  await page.reload();
+  await expect(page.locator('.hero .hb')).toHaveText('1-й день');
+  await page.click('[data-tab=cal]');
+  await page.click('#calendar-today');
+  for(const k of future) {
+    await expect(page.locator('[data-cal-day="'+k+'"]')).toHaveClass(/\bf[23]\b/);
+    await expect(page.locator('[data-cal-day="'+k+'"]')).not.toHaveClass(/\bpred\b/);
+  }
+  await page.click('#nm');
+  await checkPred(['2027-01-14','2027-01-15','2027-01-16','2027-01-17','2027-01-18']);
+});
+
+test('natural cycle forecasts stay visible beyond 15 cycles without writing future records', async ({page})=>{
+  await page.evaluate(()=>{
+    S.mode='natural'; S.days={'2026-11-20':{flow:3}};
+    S.ended={'2026-11-20':true}; C().auto=false; C().len=28; C().dur=5;
+    save();render();
+  });
+  expect(await page.evaluate(()=>predBleed(add(natural().next,28*16)))).toBe(true);
+  expect(await page.evaluate(()=>predBleed(add(natural().next,28*16+5)))).toBe(false);
+  expect(await page.evaluate(()=>Object.keys(S.days))).toEqual(['2026-11-20']);
+});

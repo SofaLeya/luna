@@ -1,5 +1,5 @@
 // Load current files when online and retain the complete app for offline use.
-const CACHE = 'luna-shell-v27';
+const CACHE = 'luna-shell-v28';
 const FILES = [
   'index.html', 'manifest.webmanifest', 'styles/base.css', 'styles/screens.css',
   'scripts/start.js', 'scripts/app.js', 'scripts/screens.js', 'scripts/calendar.js', 'scripts/blister.js', 'assets/fonts/manrope-cyrillic.woff2', 'assets/fonts/manrope-latin.woff2',
