@@ -87,7 +87,7 @@ test('на плацебо: отменить месячные = новая пач
 test('месячные: выбор даты, авторазметка по длительности, ручное переключение и окончание', async ({ page }) => {
   await setup(page, { day: 26 });
   await ev(page, 'S.cyc.dur=5;save();render()');
-  await page.click('[data-start]');
+  await page.click('[data-start-other]');
   await expect(page.locator('.period-pick-hint')).toContainText('Выберите первый день');
   await page.click('[data-cal-day="2026-11-19"]');
   expect(await ev(page, "['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-23'].map(k=>S.days[k]?.flow>0)")).toEqual([true,true,true,true,true]);
@@ -111,7 +111,7 @@ test('месячные: выбор даты, авторазметка по дл�
 test('авторазметка использует настройку 3 дня и сохраняет дневник', async ({ page }) => {
   await setup(page, { day: 26 });
   await ev(page, "S.cyc.dur=3;S.days['2026-11-20']={flow:0,note:'Сохранить заметку',sym:['боль']};save();render()");
-  await page.click('[data-start]');
+  await page.click('[data-start-other]');
   await page.click('[data-cal-day="2026-11-20"]');
   expect(await ev(page, "['2026-11-20','2026-11-21','2026-11-22','2026-11-23'].map(k=>S.days[k]?.flow||0)")).toEqual([3,2,2,0]);
   await page.click('[data-cal-day="2026-11-20"]');

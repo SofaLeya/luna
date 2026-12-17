@@ -171,8 +171,8 @@ function predBleed(k,estimate){
   if(S.mode==='pill')return !!pillBleedWindow(k,estimate);
 
   const n=natural();if(!n.next)return false;
-  for(let i=0;i<15;i++){const d=diff(add(n.next,i*n.avg),k);if(d<0)break;if(d<n.len)return true}
-  return false;
+  const d=diff(n.next,k);
+  return d>=0&&n.avg>0&&d%n.avg<n.len;
 }
 function nextPack(k){const pi=packInfo(k);return pi?add(pi.end,1):null}
 function nextBleedStart(k,estimate){
@@ -244,7 +244,7 @@ function hero(t){
   const day=cycleDay(t);
   let h=`<div class="hero"><div class="hero-cycle">День цикла <b class="cycle-dial">${day||'—'}</b></div><div class="hk">Месячные</div>`;
   if(cp&&cp.today){
-    const next=nextBleedStart(t);
+    const next=nextBleedStart(add(cp.e.end,1));
     const left=C().dur-cp.day;
     h+=`<div class="hb">${cp.day}-й день</div><div class="hs">${cp.closed?'Сегодня последний день':next&&next>t?shortDate(next)+' · след. менст.':left>0?'по плану ещё ~'+D(left):'по плану уже должны заканчиваться'}</div>`;
     h+=cp.closed?`<div class="row hbtn"><button class="btn" data-reopen>Нет, ещё идут</button></div>`:`<div class="row hbtn"><button class="btn main" data-end>Завершить месячные</button></div>`;
@@ -268,7 +268,7 @@ function hero(t){
     else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">не ожидаются</div><div class="hs">пьёшь без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
-    h+=`<div class="row hbtn"><button class="btn main sm2" data-start>Начало месячных</button></div>`;
+    h+=`<div class="row hbtn"><button class="btn main sm2" data-start>Начало месячных</button></div><div class="dim sm">Сегодня · ${D(periodLength())}</div><button class="linkbtn" data-start-other>Другая дата</button>`;
   }
   return h+'</div>';
 }
@@ -582,7 +582,7 @@ function periodStartAt(start){
     S.autoPeriodDays[k]=start;
   }
   delete S.ended[start];
-  save();
+  if(!save())return false;
   toast('Отмечено '+count+' '+plural(count,'день','дня','дней')+' с '+fmt(start));
   return true;
 }
@@ -625,7 +625,8 @@ function bindView(){
   document.querySelectorAll('[data-home-pads]').forEach(b=>b.onclick=()=>{const k=today(),record=S.days[k]||{},before=record.pads||0,next=Math.max(0,Math.min(30,before+Number(b.dataset.homePads)));if(next===before)return;S.days[k]=record;record.pads=next;clean(k);save();document.querySelectorAll('[data-home-pads-count]').forEach(el=>el.textContent=String(next));});
   document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>openDay(b.dataset.day));
   document.querySelectorAll('[data-week-day]').forEach(b=>b.onclick=()=>openAnalysisWeekDay(b.dataset.weekDay));
-  document.querySelectorAll('[data-start]').forEach(b=>b.onclick=()=>periodCalendarMode('start'));
+  document.querySelectorAll('[data-start]').forEach(b=>b.onclick=()=>{if(periodStartAt(today()))render()});
+  document.querySelectorAll('[data-start-other]').forEach(b=>b.onclick=()=>periodCalendarMode('start'));
   document.querySelectorAll('[data-cont]').forEach(b=>b.onclick=()=>{const t=today(),y=S.days[add(t,-1)];S.days[t]=S.days[t]||{};S.days[t].flow=y&&y.flow?y.flow:2;save();render()});
   document.querySelectorAll('[data-end]').forEach(b=>b.onclick=()=>periodCalendarMode('end'));
   document.querySelectorAll('[data-reopen]').forEach(b=>b.onclick=()=>{const cp=curPeriod(today());if(cp){delete S.ended[cp.e.start];save();render()}});
