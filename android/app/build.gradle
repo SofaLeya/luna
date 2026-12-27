@@ -18,7 +18,6 @@ android {
     }
 
     signingConfigs {
-        // если секретов с ключом нет - собираем с отладочным ключом (apk ставится, но обновлять его придётся переустановкой)
         release {
             // ключ и пароль приходят из секретов GitHub (см. .github/workflows/android.yml)
             storeFile file(System.getenv('SIGNING_STORE') ?: 'release.jks')
@@ -31,7 +30,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig System.getenv('SIGNING_PASSWORD') ? signingConfigs.release : signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 
@@ -53,6 +52,19 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+def releaseStore = file(System.getenv('SIGNING_STORE') ?: "${projectDir}/release.jks")
+def releasePassword = System.getenv('SIGNING_PASSWORD')
+def canSignRelease = releasePassword && releaseStore.exists()
+
+gradle.taskGraph.whenReady { graph ->
+    def releasing = graph.allTasks.any { task ->
+        task.project == project && (task.name == 'assembleRelease' || task.name == 'bundleRelease' || task.name == 'packageRelease' || task.name == 'validateSigningRelease')
+    }
+    if (releasing && !canSignRelease) {
+        throw new GradleException('Release signing key is missing; refusing to produce a debug-signed release APK')
+    }
 }
 
 // Exercise the same Pages files in the emulator before publishing them.

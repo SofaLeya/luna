@@ -31,16 +31,20 @@ import java.io.FileOutputStream;
 public class MainActivity extends Activity {
 
     private static final String START_URL = "https://sofaleya.github.io/luna/";
-    private static final String HOST = "sofaleya.github.io";
     private static final int FILE_REQ = 41;
 
     private WebView web;
+    private volatile boolean trustedPage;
     private static boolean lunaPage(String url) {
-        if (url == null) return false;
-        Uri uri = Uri.parse(url);
-        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
-            && (uri.getPort() == -1 || uri.getPort() == 443)
-            && ("/luna/".equals(uri.getPath()) || "/luna/index.html".equals(uri.getPath()));
+        return Pages.luna(url);
+    }
+
+    private boolean fromTrustedPage() {
+        return trustedPage;
+    }
+
+    private void markPage(String url) {
+        trustedPage = lunaPage(url);
     }
 
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pillChanges = (prefs, key) -> {
@@ -102,6 +106,8 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         // Always revalidate the web UI; localStorage/IndexedDB remain untouched.
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
@@ -113,21 +119,30 @@ public class MainActivity extends Activity {
                 Uri u = req.getUrl();
                 // вход через Яндекс проходим внутри приложения: иначе ответ Яндекса вернётся
                 // в другое приложение/Chrome, и токен сохранится не здесь
-                if (HOST.equals(u.getHost()) || isYandex(u.getHost())) return false;
+                if (Pages.stayInApp(u)) {
+                    markPage(u == null ? null : u.toString());
+                    return false;
+                }
                 openExternal(u);
                 return true;
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                markPage(url);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                markPage(url);
+                if (!lunaPage(url)) return;
                 view.evaluateJavascript(BRIDGE_JS, null);
-                if (lunaPage(url)) {
-                    view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
-                        Uri.parse("https://" + HOST));
-                }
+                view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
+                    Uri.parse("https://" + Pages.HOST));
             }
         });
 
+        Notifier.ensureChannel(this);
         Notifier.prefs(this).registerOnSharedPreferenceChangeListener(pillChanges);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -178,7 +193,7 @@ public class MainActivity extends Activity {
     private static String startFrom(Intent i) {
         if (i == null || i.getData() == null) return null;
         Uri u = i.getData();
-        if (!HOST.equals(u.getHost())) return null;
+        if (!Pages.luna(u)) return null;
         String q = u.getEncodedQuery();
         return q == null ? null : START_URL + "?" + q;
     }
@@ -188,10 +203,6 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         String u = startFrom(intent);
         if (u != null && web != null) web.loadUrl(u);
-    }
-
-    private static boolean isYandex(String h) {
-        return h != null && h.matches("(.+\\.)?(yandex\\.(ru|com|by|kz|uz|net)|ya\\.ru)");
     }
 
     // если в accept есть расширения (.json), не ограничиваем по MIME — иначе файл может не выбраться
@@ -247,7 +258,7 @@ public class MainActivity extends Activity {
             backgrounded = false;
             String url = web.getUrl();
             // Never interrupt the Yandex OAuth login flow.
-            if (url != null && HOST.equals(Uri.parse(url).getHost())) {
+            if (url != null && lunaPage(url)) {
                 web.reload();
             }
         }
@@ -267,14 +278,14 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
-        public boolean hasPillActions() { return true; }
+        public boolean hasPillActions() { return fromTrustedPage(); }
 
         @JavascriptInterface
-        public boolean validPillSession(String value) { return pillSession.equals(value); }
+        public boolean validPillSession(String value) { return fromTrustedPage() && pillSession.equals(value); }
 
         @JavascriptInterface
         public String pillStorage(String session, String operation, String data) {
-            if (pillSession.equals(session)) {
+            if (fromTrustedPage() && pillSession.equals(session)) {
                 try {
                     return Notifier.exchange(MainActivity.this, operation, new org.json.JSONObject(data)).toString();
                 } catch (org.json.JSONException | IllegalStateException e) {
@@ -286,6 +297,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void shareFile(String name, String mime, String base64, String title) {
+            if (!fromTrustedPage()) return;
             try {
                 File dir = new File(getCacheDir(), "share");
                 dir.mkdirs();
@@ -311,12 +323,14 @@ public class MainActivity extends Activity {
         // расписание уведомлений: JSON-массив [{id, at (мс), title, text}] на ближайшие дни, считает страница
         @JavascriptInterface
         public void setSchedule(String json) {
+            if (!fromTrustedPage()) return;
             Notifier.save(MainActivity.this, json);
         }
 
         // номер сборки: по нему приложение понимает, что вышла новая версия apk
         @JavascriptInterface
         public int versionCode() {
+            if (!fromTrustedPage()) return 0;
             try {
                 android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return (int) (Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
@@ -328,21 +342,31 @@ public class MainActivity extends Activity {
         // Android 13+ спрашивает разрешение на уведомления; true, если оно уже есть
         @JavascriptInterface
         public boolean askNotifications() {
-            if (Build.VERSION.SDK_INT < 33) return true;
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
-            runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 42));
+            if (!fromTrustedPage()) return false;
+            if (Notifier.notificationsAllowed(MainActivity.this)) return true;
+            if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 42));
+                return false;
+            }
+            runOnUiThread(() -> {
+                Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
+            });
             return false;
         }
 
         @JavascriptInterface
         public boolean notificationsAllowed() {
-            if (Build.VERSION.SDK_INT < 33) return true;
-            return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return fromTrustedPage() && Notifier.notificationsAllowed(MainActivity.this);
         }
 
         // цвет статус-бара и навигации под тему приложения (приходит со страницы, например #140a2c)
         @JavascriptInterface
         public void setBars(String hex) {
+            if (!fromTrustedPage()) return;
             try {
                 final int c = Color.parseColor(hex.trim());
                 runOnUiThread(() -> {
@@ -356,6 +380,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void shareText(String text) {
+            if (!fromTrustedPage()) return;
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, text);

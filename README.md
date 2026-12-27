@@ -13,4 +13,4 @@ https://sofaleya.github.io/luna/
 ## Android
 
 Папка `android` - маленькое приложение, которое открывает сайт и умеет уведомления и ярлыки.
-apk собирается в GitHub Actions ("Сборка apk") и лежит тут: https://github.com/sofaleya/luna/releases/latest/download/luna.apk
+Сборки для установки готовятся к публикации в RuStore. Обновление установленного приложения делается через магазин, без скачивания APK с GitHub.

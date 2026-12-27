@@ -119,6 +119,8 @@ final class Notifier {
             }
             AlarmManager am = c.getSystemService(AlarmManager.class);
             if (next == Long.MAX_VALUE) am.cancel(alarm(c));
+            else if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms())
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm(c));
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm(c));
         } catch (JSONException e) { throw new IllegalStateException(e); }
     }
@@ -212,6 +214,27 @@ final class Notifier {
 
     private static NotificationManager manager(Context c) { return c.getSystemService(NotificationManager.class); }
 
+    static void ensureChannel(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = manager(c);
+        if (nm.getNotificationChannel(CHANNEL) == null)
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_HIGH));
+    }
+
+    static boolean notificationsAllowed(Context c) {
+        if (Build.VERSION.SDK_INT >= 33
+            && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        NotificationManager nm = manager(c);
+        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            ensureChannel(c);
+            NotificationChannel channel = nm.getNotificationChannel(CHANNEL);
+            if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
+        }
+        return true;
+    }
+
     private static PendingIntent action(Context c, String name, String target, String token) {
         Uri uri = new Uri.Builder().scheme("luna").authority("pill").appendPath(target).appendPath(token).build();
         Intent i = new Intent(c, AlarmReceiver.class).setAction(name).setData(uri);
@@ -224,8 +247,7 @@ final class Notifier {
 
     private static void show(Context c, JSONObject item, String target, String token) throws JSONException {
         NotificationManager nm = manager(c);
-        if (Build.VERSION.SDK_INT >= 26)
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_HIGH));
+        ensureChannel(c);
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int icon = R.mipmap.ic_launcher_foreground;

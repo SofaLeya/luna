@@ -1265,7 +1265,7 @@ function nativeSchedule(){
 }
 function apkBlock(){
   if(!APP)return '';
-  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<a class="btn small" href="${APKURL}" style="text-decoration:none">Скачать</a>`:''}</div>`;
+  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<span class="sm">Обновите Луну в RuStore</span>`:''}</div>`;
 }
 function notifControls(){
   if(!APP)return '';
@@ -1293,7 +1293,6 @@ function bindNotif(sh){
 }
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
 /* новая версия apk: раз в день (после 10:00) смотрим номер сборки в Releases и сравниваем со своим */
-const APKURL='https://github.com/sofaleya/luna/releases/latest/download/luna.apk';
 function apkCur(){try{return +AndroidApp.versionCode()||0}catch(e){return 0}}
 function apkLatest(){try{return +localStorage.getItem('luna-apklast')||0}catch(e){return 0}}
 function apkCheck(force){
@@ -1310,7 +1309,7 @@ function apkNote(){
   if(!lt||lt<=apkCur()||skip>=lt)return '';
   const synced=ydOn()&&YD.st==='ok';
   const step1=synced?'<div class="sm">1. Данные уже в Яндекс Диске ✓</div>':`<div class="sm">1. На всякий случай сохрани копию данных:</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkbk">Сохранить копию</button></div>`;
-  return `<div class="alert info"><b>Есть новая версия Луны</b>${step1}<div class="sm" style="margin-top:8px">2. Скачай и открой файл, нажми "Установить". Удалять старую не нужно: встанет поверх, данные останутся.</div><div class="row"><a class="btn small" href="${APKURL}" style="text-decoration:none;color:var(--rose)">Скачать новую версию</a><button class="btn small" id="apklater">Позже</button></div></div>`;
+  return `<div class="alert info"><b>Есть новая версия Луны</b>${step1}<div class="sm" style="margin-top:8px">2. Обновите Луну в RuStore. Удалять приложение не нужно: данные останутся.</div><div class="row"><button class="btn small" id="apklater">Позже</button></div></div>`;
 }
 function apkBind(){
   const b=document.getElementById('apkbk');if(b)b.onclick=exportData;

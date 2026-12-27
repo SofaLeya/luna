@@ -339,6 +339,8 @@ test('apk: плашка о новой версии и "Позже"', async ({ pa
   await page.route('https://api.github.com/**', r => r.fulfill({ json: { body: 'Скачать...\nСборка №5' }, headers: { 'access-control-allow-origin': '*' } }));
   await setup(page);
   await expect(page.locator('.alert.info').first()).toContainText('Есть новая версия Луны');
+  await expect(page.locator('.alert.info').first()).toContainText('Обновите Луну в RuStore');
+  await expect(page.locator('a[href*="github.com/sofaleya/luna/releases"]')).toHaveCount(0);
   await page.click('#apklater');
   await expect(page.locator('text=Есть новая версия Луны')).toHaveCount(0);
 });
