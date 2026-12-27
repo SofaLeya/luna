@@ -120,3 +120,25 @@ test('стирание #26 снимает незавершённый OAuth и н
   expect(await ev(page, `localStorage.getItem('luna-yd-pending')`)).toBe(null);
   expect(await ev(page, 'storeHold()')).toBe(true);
 });
+
+test('подтверждение смены аккаунта ждёт живой документ после перезагрузки и сохраняет день до полуночи', async ({page})=>{
+  await setup(page);
+  await ev(page, "S.days['2026-11-20']={note:'keep'};save();ydSet({tok:'old-mock',exp:Date.now()+60000});localStorage.setItem('luna-yd-oauth',JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
+  await page.goto('/index.html?oauth=resume#access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600');
+  await expect(page.locator('#ydok')).toBeVisible();
+  expect(await ev(page,"ydGet().tok")).toBe('old-mock');
+  expect(await ev(page,"ydPending().tok")).toBe('mock-token');
+  // Simulate document replacement in the gap between finding the button and dispatching click.
+  let resume;const gate=new Promise(r=>resume=r);
+  await page.route('**/scripts/app.js',async route=>{await gate;await route.continue()});
+  await page.reload({waitUntil:'commit'});
+  await expect.poll(()=>ev(page,"typeof ydPending==='function' && !!document.getElementById('ydok')")).toBe(false);
+  expect(await ev(page,"(function(){const button=document.getElementById('ydok');if(!button)return 'not ready';button.click();return 'clicked'})()")).toBe('not ready');
+  await page.clock.setFixedTime(new Date('2026-11-21T12:00:00Z'));
+  resume();
+  await expect(page.locator('#ydok')).toBeVisible();
+  expect(await ev(page,"[ydGet().tok,ydPending().tok,S.days['2026-11-20'].note,today()]")).toEqual(['old-mock','mock-token','keep','2026-11-21']);
+  await expect.poll(()=>ev(page,"typeof ydPending==='function' && (()=>{const btn=document.getElementById('ydok');if(!btn||ydGet().tok!=='old-mock'||ydPending()?.tok!=='mock-token')return false;btn.click();return ydGet().tok==='mock-token'&&!ydPending()})()")).toBe(true);
+  await expect(page.locator('#ydok')).toHaveCount(0);
+  expect(await ev(page,"[ydGet().tok,ydOn(),ydPending(),S.days['2026-11-20'].note]")).toEqual(['mock-token',true,null,'keep']);
+});

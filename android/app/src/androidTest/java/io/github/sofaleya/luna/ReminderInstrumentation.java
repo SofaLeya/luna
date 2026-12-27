@@ -185,25 +185,39 @@ public class ReminderInstrumentation extends Instrumentation {
                 if (oauth == null || oauth.contains("sofaleya") || !oauth.contains("false") || !oauth.contains("error"))
                     throw new AssertionError("OAuth kept privileged bridge: " + oauth);
                 runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test"));
-                waitFor(web, "location.host==='sofaleya.github.io' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
+                waitFor(web, "location.host==='sofaleya.github.io' && typeof S==='object' && typeof ydGet==='function' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
                 String restored = evaluate(web, "!JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')).error");
                 if (!"true".equals(restored)) throw new AssertionError("Return from OAuth lost storage: " + restored);
-                evaluate(web, "S.setup=true;S.since=today();P().packs=[today()];S.days[today()]={note:'keep'};save();"+
+                // Keep the seed date stable across the civil midnight boundary.
+                String seedDay = evaluate(web, "(function(){const day=today();S.setup=true;S.since=day;P().packs=[day];S.days[day]={note:'keep'};if(!save())return null;"+
                     "ydSet({tok:'old-mock',exp:Date.now()+60000});"+
-                    "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
+                    "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));return day})()");
+                if (seedDay == null || !seedDay.matches("\"\\d{4}-\\d{2}-\\d{2}\""))
+                    throw new AssertionError("Could not save OAuth diary fixture: " + seedDay);
+                String kept = "S.days["+seedDay+"] && S.days["+seedDay+"].note==='keep'";
                 runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-oauth-stolen"));
                 waitFor(web, "typeof S==='object' && !!window.lunaPillSession && ydGet().tok==='old-mock'");
                 evaluate(web, "location.hash='access_token=stolen-mock&state=deadbeef';ydConsumeCallback()");
-                waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && S.days[today()].note==='keep'");
-                evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));"+
+                waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && "+kept);
+                evaluate(web, "sessionStorage.removeItem('test-oauth-confirmed');localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));"+
                     "location.hash='access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600';"+
                     "ydConsumeCallback();ydMaybeConfirm();");
-                waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='old-mock' && location.hash===''");
-                evaluate(web, "window.fetch=async()=>({ok:false,status:503,json:async()=>({}),text:async()=>''});"+
-                    "document.getElementById('ydok').click()");
-                waitFor(web, "ydGet().tok==='mock-token' && ydOn()===true && S.days[today()].note==='keep'");
+                // WebView can replace the document between a successful wait and a second JS evaluation.
+                // Observe the *expected* pending account, stub networking and click in the same JS task.
+                // The test sentinel is set only after the actual consent button changed the active account.
+                waitFor(web, "typeof ydPending==='function' && typeof S==='object' && !!window.lunaPillSession && location.hash==='' && "+
+                    "(()=>{const active=ydGet().tok,pending=ydPending();"+
+                    "if(sessionStorage.getItem('test-oauth-confirmed')==='yes')return active==='mock-token'&&!pending;"+
+                    "const button=document.getElementById('ydok');"+
+                    "if(!button||active!=='old-mock'||pending?.tok!=='mock-token')return false;"+
+                    "window.fetch=async()=>({ok:false,status:503,json:async()=>({}),text:async()=>''});"+
+                    "button.click();"+
+                    "if(ydGet().tok!=='mock-token'||ydPending())return false;"+
+                    "sessionStorage.setItem('test-oauth-confirmed','yes');return true})()");
+                waitFor(web, "typeof ydGet==='function' && typeof S==='object' && ydGet().tok==='mock-token' && ydOn()===true && !ydPending() && "+kept);
+                evaluate(web, "sessionStorage.removeItem('test-oauth-confirmed')");
             } else if ("oauth-restart".equals(phase)) {
-                waitFor(web, "typeof S==='object' && S.days[today()] && S.days[today()].note==='keep'");
+                waitFor(web, "typeof S==='object' && P().packs.length && S.days[P().packs[P().packs.length-1]] && S.days[P().packs[P().packs.length-1]].note==='keep'");
                 evaluate(web, "ydSet({tok:'mock-token',exp:Date.now()+60000});"+
                     "localStorage.setItem('luna-yd-pending', JSON.stringify({tok:'pending-mock',exp:Date.now()+60000}))");
                 runOnMainSync(() -> web.reload());
