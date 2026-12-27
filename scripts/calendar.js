@@ -39,19 +39,26 @@ function calendarDetail(focus, now, startsList, cycle, active) {
   const fertile = estimate && focus>=estimate.start && focus<=estimate.end;
   const pill = calendarPill(focus,now);
   const plans = (S.plans||[]).filter(plan=>focus>=plan.from&&focus<=plan.to);
+  const visits = (S.visits||[]).filter(visit=>visit.date===focus);
+  const auto = !!(S.autoPeriodDays||{})[focus];
   const status = [
-    day.flow ? ((S.autoPeriodDays||{})[focus] ? 'Месячные, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : predicted ? 'Прогноз месячных' : '',
+    day.flow ? (auto ? 'Автоотметка месячных, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : predicted ? 'Прогноз месячных' : '',
     fertile && !day.flow ? 'Прогноз фертильных дней · не для контрацепции' : '', pill?.label,
     day.mood && `Настроение: ${esc(day.mood)}`,
     day.sym?.length && `Симптомы: ${esc(day.sym.join(', '))}`,
     day.meds?.length && `Препараты: ${esc(day.meds.map(m=>m.n).join(', '))}`,
-    ...plans.map(plan=>esc(plan.name)),
+    ...plans.map(plan=>esc(plan.name||'Важные даты')),
+    ...visits.map(visit=>esc(visit.type||'Визит')),
   ].filter(Boolean);
+  const jumps=[
+    ...visits.map(visit=>visit.id?`<button type="button" class="btn small" data-open-visit="${esc(visit.id)}">${esc(visit.type||'Визит')}</button>`:''),
+    ...plans.map(plan=>plan.id?`<button type="button" class="btn small" data-open-plan="${esc(plan.id)}">${esc(plan.name||'Важные даты')}</button>`:''),
+  ].filter(Boolean).join('');
   return `<section class="calendar-detail" aria-live="polite">
     ${icon(day.flow?'drop':'calendar','calendar-detail-symbol')}
     <div class="calendar-detail-text"><b>${fmt(focus)}</b><small>${cycleDayNumber?'День цикла '+cycleDayNumber:status.length?'События дня':'Запись дня'}</small></div>
     <button class="btn" id="calendar-edit">${icon('edit')} Редактировать</button>
-    ${status.length||day.note?`<div class="calendar-record">${status.length?`<small>${status.join(' · ')}</small>`:''}${day.note?`<p>${esc(day.note)}</p>`:''}</div>`:''}
+    ${status.length||day.note||jumps?`<div class="calendar-record">${status.length?`<small>${status.join(' · ')}</small>`:''}${day.note?`<p>${esc(day.note)}</p>`:''}${jumps?`<div class="row calendar-jumps">${jumps}</div>`:''}</div>`:''}
   </section>`;
 }
 
@@ -104,10 +111,12 @@ function calView() {
     const pill=calendarPill(k,now);
     const logged=record.note||record.sym?.length||record.mood||record.w||record.temp||record.pads||record.meds?.length||record.sx;
     const plan=(S.plans||[]).some(p=>k>=p.from&&k<=p.to);
+    const visit=(S.visits||[]).some(v=>v.date===k);
+    const auto=!!(S.autoPeriodDays||{})[k];
     const classes=['d', outside&&'out', k===now&&'today', selected&&'selected', calSel?.a===k&&'sel',
-      record.flow&&'f'+record.flow, predicted&&'pred', fertile&&'fertile', pill?.kind==='rest'&&'inact', plan&&'plan'].filter(Boolean);
-    const description=[fmt(k)+' '+date.getFullYear(),record.flow?'месячные':predicted?'прогноз месячных':'',
-      fertile&&'прогноз фертильных дней',pill?.label,logged&&'дневник заполнен',plan&&'важные даты'].filter(Boolean).join(', ');
+      record.flow&&'f'+record.flow, auto&&'auto', predicted&&'pred', fertile&&'fertile', pill?.kind==='rest'&&'inact', plan&&'plan', visit&&'visit'].filter(Boolean);
+    const description=[fmt(k)+' '+date.getFullYear(),record.flow?(auto?'автоотметка месячных, интенсивность не указана':'месячные'):predicted?'прогноз месячных':'',
+      fertile&&'прогноз фертильных дней',pill?.label,logged&&'дневник заполнен',plan&&'важные даты',visit&&'визит'].filter(Boolean).join(', ');
     html+=`<button class="${classes.join(' ')}" data-cal-day="${k}" aria-label="${description}" aria-pressed="${selected}"${k===now?' aria-current="date"':''}${unavailable?' disabled':''}>
       <span class="dn">${date.getDate()}</span>
       ${fertile?icon('sprout','fertile-mark'):''}${logged?'<span class="sy" aria-hidden="true"></span>':''}
@@ -115,10 +124,10 @@ function calView() {
   }
   html+=`</div></div>${calendarDetail(calFocus,now,startsList,cycle,active)}`;
   return html+disclosure('calendar-legend','Обозначения',`<div class="legend">
-    <span><i class="period-key"></i>Месячные</span><span><i class="prediction-key"></i>Прогноз месячных</span>
+    <span><i class="period-key"></i>Месячные, уже отмечены</span><span><i class="auto-key"></i>Автоотметка, интенсивность не указана</span><span><i class="prediction-key"></i>Прогноз месячных</span>
     ${S.mode==='pill'?'<span><b class="legend-ok">✓</b> Приём отмечен</span><span><b class="legend-miss">×</b> Приём не отмечен</span><span><b class="legend-miss">!</b> Опоздание от 12 ч</span><span>◉ / ○ Плацебо</span><span>— Перерыв</span>':''}
     ${cycle?`<span>${icon('sprout','legend-fertile')} Прогноз фертильных дней</span>`:''}
-    <span><i class="note-key"></i>Запись в дневнике</span><span><i class="plan-key"></i>Важные даты</span></div>${cycle?'<p class="empty-note legend-note">Фертильные дни приблизительны. Календарный прогноз не подходит для контрацепции.</p>':''}`)+ '</section>';
+    <span><i class="note-key"></i>Запись в дневнике</span><span><i class="plan-key"></i>Важные даты</span><span><i class="visit-key"></i>Визит</span></div>${cycle?'<p class="empty-note legend-note">Фертильные дни приблизительны. Календарный прогноз не подходит для контрацепции.</p>':''}`)+ '</section>';
 }
 
 function renderCalendar(focusSelector) {

@@ -432,6 +432,15 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
 .pill-today > div { min-width:0; overflow-wrap:anywhere; }
 .pill-today-main .icon { width:17px; height:17px; color:var(--rose); }
 .pill-today small,.day-pill small { display:block; font-size:12px; color:var(--mut); }
+.pill-time { margin-top:2px; }
+.pill-state { display:block; margin-top:3px; font-size:13px; }
+.miss-check, .miss-day, .care-open { width:100%; min-height:44px; text-align:left; }
+.care-open { background:none; border:0; color:inherit; padding:0; cursor:pointer; }
+.calendar-jumps { margin-top:8px; }
+#calcard .d.auto { outline:1px dashed #f3c6e4; outline-offset:-3px; }
+#calcard .d.visit { box-shadow:inset 0 3px 0 #7ad7c7; }
+.auto-key { background:#7a1f43; border:1px dashed #f3c6e4; }
+.visit-key { background:#1f4a45; }
 .pill-line { display:flex; align-items:center; gap:6px; margin-top:2px; min-width:0; }
 .pill-line > small { min-width:0; overflow-wrap:anywhere; }
 .pill-tip { position:relative; flex:none; }
@@ -462,7 +471,7 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
 }
 .pill-card .pack-skip-chip {
   display:inline-flex; align-items:center; justify-content:center; gap:4px;
-  min-height:28px; padding:4px 10px; border-radius:999px;
+  min-height:44px; padding:8px 12px; border-radius:999px;
   font-size:clamp(11px,3.1vw,12.5px); font-weight:700; line-height:1.2;
   color:#eddaef; letter-spacing:.01em; cursor:pointer;
   background:#39284dcc;

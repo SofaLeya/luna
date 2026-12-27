@@ -350,18 +350,24 @@ final class Notifier {
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_HIGH));
     }
 
-    static boolean notificationsAllowed(Context c) {
+    static boolean notificationsPermissionAllowed(Context c) {
         if (Build.VERSION.SDK_INT >= 33
             && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
         NotificationManager nm = manager(c);
         if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            ensureChannel(c);
-            NotificationChannel channel = nm.getNotificationChannel(CHANNEL);
-            if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
-        }
         return true;
+    }
+
+    static boolean notificationChannelAllowed(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return true;
+        ensureChannel(c);
+        NotificationChannel channel = manager(c).getNotificationChannel(CHANNEL);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static boolean notificationsAllowed(Context c) {
+        return notificationsPermissionAllowed(c) && notificationChannelAllowed(c);
     }
 
     private static PendingIntent action(Context c, String name, String target, String token) {

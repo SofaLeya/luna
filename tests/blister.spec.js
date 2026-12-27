@@ -223,18 +223,14 @@ test('маленький экран: блистер без горизонтал�
   expect(fs).toBeGreaterThanOrEqual(10.5);
 });
 
-test('карточка препарата: компактная строка и подробности в подсказке', async ({ page }) => {
+test('карточка препарата: компактная строка и явное время приёма', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 720 });
   await setup(page, 10);
   await expect(page.locator('.pill-line > small')).toHaveText('Таблетка 10 из 28 · Активная');
-  await expect(page.locator('.pill-tip-pop')).toBeHidden();
-  await page.locator('.pill-tip summary').click();
-  await expect(page.locator('.pill-tip-pop')).toBeVisible();
-  await expect(page.locator('.pill-tip-pop')).toContainText('По плану в');
-  await page.getByRole('button', { name: 'Выпила', exact: true }).click();
+  await expect(page.locator('.pill-time')).toContainText('По плану в');
+  await page.getByRole('button', { name: 'Выпила сегодня', exact: true }).click();
   await expect(page.locator('.pill-undo')).toBeVisible();
-  await page.locator('.pill-tip summary').click();
-  await expect(page.locator('.pill-tip-pop')).toContainText('принято в');
+  await expect(page.locator('.pill-time')).toContainText('принято в');
 });
 
 test('принятые таблетки тёмно-зелёные; отмена месячных видна без прокрутки', async ({ page }) => {
@@ -248,14 +244,14 @@ test('принятые таблетки тёмно-зелёные; отмена 
     save(); render();
   `);
 
+  expect(await page.locator('[data-disclosure="pill-details"]').evaluate(el => el.open)).toBeFalsy();
+  await expect(page.locator('.pack-skip-chip')).toBeHidden();
+  await openPillDetails(page);
   const skip = page.locator('.pack-skip-chip');
   await expect(skip).toBeVisible();
   await expect(skip).toBeInViewport();
   const skipBox = await skip.boundingBox();
-  expect(skipBox.height).toBeLessThan(36);
-  expect(skipBox.height).toBeGreaterThan(22);
-  // Не нужно открывать «О пачке», чтобы добраться до управления.
-  expect(await page.locator('[data-disclosure="pill-details"]').evaluate(el => el.open)).toBeFalsy();
+  expect(skipBox.height).toBeGreaterThanOrEqual(44);
 
   await openPillDetails(page);
   const panel = page.locator('#blister-panel');
@@ -290,7 +286,9 @@ test('отмена перерыва 21+7: счётчик, excluded, без taken
   await setup(page, 10);
   await applyScheme(page, '21p7');
   const takenSnap = await ev(page, 'JSON.stringify(S.taken)');
+  await openPillDetails(page);
   await page.click('[data-skip]'); await page.click('[data-skip]');
+  await openPillDetails(page);
   await expect(page.locator('.pack-skip-bar.is-on .pack-skip-status')).toContainText('Пачка без плацебо');
   await expect(page.locator('.pack-skip-undo')).toBeVisible();
   expect(await ev(page, 'packInfo(today()).len')).toBe(21);
@@ -316,7 +314,9 @@ test('отмена перерыва 21+7: счётчик, excluded, без taken
     !!(q && q.day === 1 && q.start === next)
   `)).toBeTruthy();
 
+  await openPillDetails(page);
   await page.click('[data-unskip]');
+  await openPillDetails(page);
   await expect(page.locator('.pack-skip-chip')).toBeVisible();
   expect(await ev(page, 'packInfo(today()).skipped')).toBeFalsy();
   expect(await ev(page, 'packInfo(today()).len')).toBe(28);
@@ -331,7 +331,9 @@ test('отмена перерыва 24+4: excluded и счётчик актив�
   await page.setViewportSize({ width: 320, height: 640 });
   await setup(page, 8);
   await applyScheme(page, '24p4');
+  await openPillDetails(page);
   await page.click('[data-skip]'); await page.click('[data-skip]');
+  await openPillDetails(page);
   await expect(page.locator('.pack-skip-bar.is-on')).toBeInViewport();
   expect(await ev(page, 'P().active')).toBe(24);
   expect(await ev(page, 'packInfo(today()).len')).toBe(24);
