@@ -23,6 +23,10 @@ def items():
     return json.loads(node.text if node is not None and node.text else '[]')
 
 
+# reminder-device leaves a taken mark; after 21:00 UTC that civil day can differ
+# from Moscow. Start privacy from a clean package so delivery owns the only dose.
+adb('shell', 'pm', 'clear', APP)
+adb('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS')
 # After reboot the emulator is often UTC. Pin Moscow so a civil-date split
 # after 21:00 UTC cannot make today() jump between setup and delivery.
 adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')

@@ -229,7 +229,7 @@ public class ReminderInstrumentation extends Instrumentation {
                 String day = markedDoseDay(takenBefore);
                 if (items.contains("\"p"+day+"\""))
                     throw new AssertionError("Primary was requeued after reopen: " + items);
-                if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing: " + items);
+                if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing for " + day + " taken=" + takenBefore + ": " + items);
                 if (!sameTaken(takenBefore)) throw new AssertionError("Dose mark changed");
                 String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
                 if (!delivered.contains("|primary")) throw new AssertionError("Delivery id lost: " + delivered);
