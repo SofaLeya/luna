@@ -1274,10 +1274,10 @@ function notifControls(){
   const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
   let exact=true;try{if(AndroidApp.exactAlarmsAllowed)exact=AndroidApp.exactAlarmsAllowed()}catch(e){}
   return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
-  ${exact?'':'<div class="sm" style="color:var(--warn)">Точные будильники Android выключены: напоминание может прийти позже выбранного времени.</div>'}
+  ${exact?'':'<div class="sm" style="color:var(--warn)">Точные будильники Android выключены: напоминание придёт неточно и может появиться позже выбранного времени.</div>'}
   ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная по расписанию'):''}
   ${cb('period','За день до месячных')}
-  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Если приложение не открывать больше 30 дней, очередь напоминаний закончится до следующего запуска.</div>`;
+  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Очередь напоминаний рассчитана на 30 дней. Если не открывать Луну дольше, напоминания закончатся до следующего запуска.</div>`;
 }
 function notifBox(){
   if(!APP)return '';
@@ -1312,18 +1312,62 @@ function apkBind(){
 /* ---------- синхронизация через Яндекс Диск ----------
    Данные лежат у самой хозяйки: "Приложения/Луна" на её Диске. Приложение видит только эту папку.
    Один файл luna.json + копии по дням в папке "Копии" (последние 14). */
-const YD={cid:'d7394ecf458b4e3da60b81e8220107bb',redir:'https://sofaleya.github.io/luna/',api:'https://cloud-api.yandex.net/v1/disk/resources',file:'app:/luna.json',dir:'app:/Копии',key:'luna-yd',bkey:'luna-yd-base',busy:false,again:false,t:null,st:'',msg:''};
+const YD={cid:'d7394ecf458b4e3da60b81e8220107bb',redir:'https://sofaleya.github.io/luna/',api:'https://cloud-api.yandex.net/v1/disk/resources',file:'app:/luna.json',dir:'app:/Копии',key:'luna-yd',bkey:'luna-yd-base',okey:'luna-yd-oauth',pkey:'luna-yd-pending',busy:false,again:false,t:null,st:'',msg:''};
 function ydGet(){try{return JSON.parse(localStorage.getItem(YD.key)||'{}')||{}}catch(e){return{}}}
 function ydSet(p){const m=ydGet();for(const k in p){if(p[k]===undefined)delete m[k];else m[k]=p[k]}try{localStorage.setItem(YD.key,JSON.stringify(m))}catch(e){}return m}
 function ydOn(){return !!(YD.cid&&ydGet().tok)}
 function ydBase(){try{const t=localStorage.getItem(YD.bkey);return t?JSON.parse(t):undefined}catch(e){return undefined}}
 function ydBaseSet(d){try{localStorage.setItem(YD.bkey,JSON.stringify(d))}catch(e){}}
-(function(){if(typeof STORE_BROKEN!=='undefined'&&STORE_BROKEN?.update)return;const h=location.hash||'';if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0)return;
-  const q=new URLSearchParams(h.slice(1));try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
-  if(q.get('access_token')){ydSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000,mod:undefined,sent:undefined});YD.justIn=true}
-  else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'')})();
-function ydLogin(){location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes'}
-function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey)}catch(e){}YD.st='';render()}
+function ydRead(key){try{return JSON.parse(localStorage.getItem(key)||'null')}catch(e){return null}}
+function ydWrite(key,val){try{if(val)localStorage.setItem(key,JSON.stringify(val));else localStorage.removeItem(key)}catch(e){}}
+function ydClearHash(){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}try{if(location.hash)location.hash=''}catch(e){}}
+function ydOauthTake(){const pending=ydRead(YD.okey);ydWrite(YD.okey,null);return pending}
+function ydPending(){return ydRead(YD.pkey)}
+function ydPendingSet(val){ydWrite(YD.pkey,val)}
+function ydState(){const a=new Uint8Array(16);if(crypto&&crypto.getRandomValues)crypto.getRandomValues(a);else for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
+(function(){
+  const h=location.hash||'';
+  if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0&&h.indexOf('state=')<0)return;
+  const q=new URLSearchParams(h.slice(1));
+  ydClearHash();
+  if(typeof STORE_BROKEN!=='undefined'&&STORE_BROKEN?.update)return;
+  const pending=ydOauthTake();
+  const state=q.get('state')||'';
+  const fresh=pending&&pending.state&&state&&pending.state===state&&Date.now()-(pending.at||0)<30*60*1000;
+  if(!fresh){
+    if(q.get('access_token')||q.get('error'))YD.msg='Вход в Яндекс не подтверждён. Подключение не изменено.';
+    return;
+  }
+  if(q.get('access_token')){
+    ydPendingSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000});
+    YD.needConfirm=true;
+  }else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'');
+})();
+if(ydPending()?.tok)YD.needConfirm=true;
+function ydLogin(){
+  const state=ydState();
+  ydWrite(YD.okey,{state,at:Date.now()});
+  location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes&state='+encodeURIComponent(state);
+}
+function ydAskConfirm(){
+  const pending=ydPending();
+  if(!pending?.tok||document.getElementById('ydok'))return;
+  if(pinHash()&&!unlocked)return;
+  const had=ydOn();
+  sheet(`<h2>Подключить Яндекс Диск?</h2><p class="mut sm" style="margin:0 0 14px">${had?'Сейчас уже есть подключение. Новая синхронизация начнётся только после подтверждения аккаунта.':'Первая синхронизация начнётся только после подтверждения аккаунта.'} Данные на устройстве не изменятся, пока ты не подтвердишь.</p><div class="row set-confirm"><button class="btn" id="ydno">Отмена</button><button class="btn main" id="ydok" style="width:auto;padding:11px 18px;font-size:15px">Подтвердить</button></div>`,(sh,close)=>{
+    sh.querySelector('#ydno').onclick=()=>{ydPendingSet(null);YD.needConfirm=false;close();toast('Подключение Яндекса не изменено')};
+    sh.querySelector('#ydok').onclick=()=>{
+      const next=ydPending();
+      if(!next?.tok){close();return}
+      ydSet({tok:next.tok,exp:next.exp,mod:undefined,sent:undefined});
+      ydPendingSet(null);YD.needConfirm=false;close();
+      toast('Яндекс Диск подключён');
+      ydSync(true);
+    };
+  },{swipe:false,onClose:()=>{if(ydPending()?.tok){ydPendingSet(null);YD.needConfirm=false}}});
+}
+function ydMaybeConfirm(){if(YD.needConfirm||ydPending()?.tok)ydAskConfirm()}
+function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey);localStorage.removeItem(YD.okey);localStorage.removeItem(YD.pkey)}catch(e){}YD.st='';YD.needConfirm=false;render()}
 function ydReq(method,url){const ac=YD.ac;return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok},signal:ac&&ac.signal}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
 function ydOk(r){if(!r.ok)throw{code:r.status};return r}
 function ydMeta(){return ydReq('GET',YD.api+'?fields=modified&path='+encodeURIComponent(YD.file)).then(r=>r.status===404?null:ydOk(r).json())}
@@ -1451,11 +1495,11 @@ function keypad(title,sub,onDone,extra){
 }
 function lockNow(){
   if(!pinHash()||document.querySelector('.lock'))return;unlocked=false;
-  keypad('Луна','введи код',async(x,api)=>{if(await sha(x)===pinHash()){unlocked=true;api.close();if(typeof ACT!=='undefined'&&ACT&&!window._actDone){window._actDone=1;runAct()}}else api.fail('неверный код')},
+  keypad('Луна','введи код',async(x,api)=>{if(await sha(x)===pinHash()){unlocked=true;api.close();if(typeof ACT!=='undefined'&&ACT&&!window._actDone){window._actDone=1;runAct()}ydMaybeConfirm()}else api.fail('неверный код')},
     `<button class="linkbtn" id="pinforgot">Забыла код</button>`);
   const f=document.getElementById('pinforgot');if(f)armed(f,()=>{
     const synced=ydOn();
-    try{localStorage.removeItem(PINK);if(!synced)localStorage.removeItem(KEY);else{localStorage.removeItem(KEY);localStorage.removeItem(YD.bkey);ydSet({mod:undefined,sent:undefined})}}catch(e){}
+    try{localStorage.removeItem(PINK);if(!synced)localStorage.removeItem(KEY);else{localStorage.removeItem(KEY);localStorage.removeItem(YD.bkey);ydSet({mod:undefined,sent:undefined})}localStorage.removeItem(YD.okey);localStorage.removeItem(YD.pkey)}catch(e){}
     if(pillBridge)pillRequest('clear');
     location.reload()});
 }
@@ -1593,10 +1637,9 @@ function runAct(){if(!ACT||!S.setup)return;const t=today();
 if(typeof render==='function'){const lunaRender=render;render=function(){if(storeShellMissing()){const app=document.getElementById('app');const nav=document.querySelector('nav.tabs');if(nav)nav.classList.add('hide');if(app){app.dataset.screen='shell';app.innerHTML='<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-shell"><h2 style="margin:0 0 8px">Нужно перезагрузить Луну</h2><p class="mut" style="margin:0 0 10px">Часть файлов приложения не загрузилась. Данные на устройстве не изменены.</p><button class="btn" id="store-reload">Перезагрузить</button></div>';const b=document.getElementById('store-reload');if(b)b.onclick=()=>location.reload()}return}return lunaRender()}}
 if(!storeShellMissing()&&pillBridge)nativeSchedule();
 render();
-if(YD.justIn){YD.justIn=false;toast('Яндекс Диск подключён');}
 if(!storeShellMissing()){ydSync();setInterval(()=>ydSync(),5*60000)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{if(!storeShellMissing())nativeSchedule();if(!storeShellMissing()&&!storeBroken()&&pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();if(!storeShellMissing())ydSync()}});
-if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash())runAct();nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
+if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash()){runAct();ydMaybeConfirm()}nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
 if(!storeShellMissing()&&!storeBroken()&&saveInd.st!=='err')storeUpdateBootFinish();
 window.lunaBeforeUpdate=async({build,phase})=>{
   window.lunaUpdateGuardMessage='';

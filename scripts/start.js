@@ -37,21 +37,37 @@ function lunaAcceptSession(session) {
   loadLunaApp();
   return true;
 }
+function lunaNativeFail() {
+  const app=document.getElementById('app');
+  if(!app)return;
+  app.innerHTML='<div class="card" id="store-shell"><p role="alert">Не удалось подключить хранилище Android. Записи не изменены.</p><button class="btn main" id="store-reload" type="button">Повторить</button></div>';
+  app.querySelector('button').onclick=()=>location.reload();
+}
 function lunaWaitForBridge(then) {
   if (window.AndroidApp?.hasPillActions) return then();
   if (!window.LunaNative) return loadLunaApp();
   let n=0;
   const id=setInterval(()=>{
     if (window.AndroidApp?.hasPillActions) { clearInterval(id); then(); }
-    else if (++n>100) { clearInterval(id); loadLunaApp(); }
+    else if (++n>500) { clearInterval(id); lunaNativeFail(); }
   }, 20);
 }
 lunaWaitForBridge(()=>{
+  // Real APK injects LunaNative. Mock tests only stub AndroidApp and keep the
+  // window-message session. Missing LunaHost on a real APK is fail-closed.
+  if (window.LunaNative && !window.LunaHost) { lunaNativeFail(); return; }
   if (window.LunaHost) {
+    let done=false;
+    const fail=()=>{ if(done)return; done=true; if(window.LunaNative) lunaNativeFail(); };
     window.LunaHost.onmessage=event=>{
-      if (lunaAcceptSession(typeof event.data==='string'?event.data:'')) window.LunaHost.onmessage=null;
+      if (done) return;
+      if (lunaAcceptSession(typeof event.data==='string'?event.data:'')) {
+        done=true;
+        window.LunaHost.onmessage=null;
+      }
     };
     window.LunaHost.postMessage('session');
+    if (window.LunaNative) setTimeout(fail, 10000);
     return;
   }
   function receiveSession(event) {

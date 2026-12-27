@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private volatile boolean trustedPage;
     private volatile String bridgeCap = "";
+    private volatile boolean pageFailed;
     private ScriptHandler shimScript;
     private static boolean lunaPage(String url) {
         return Pages.luna(url);
@@ -55,20 +56,36 @@ public class MainActivity extends Activity {
         return BridgeAuth.allowed(trustedPage, bridgeCap, cap);
     }
 
-    private void markPage(String url) {
-        trustedPage = lunaPage(url);
+    private boolean bridgeFeaturesOk() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
     }
 
-    private void rotateBridge(String url) {
-        markPage(url);
-        bridgeCap = trustedPage ? java.util.UUID.randomUUID().toString() : "";
-        installShim();
-        if (trustedPage && web != null) web.evaluateJavascript(shimJs(), null);
+    private void dropBridge() {
+        trustedPage = false;
+        bridgeCap = "";
+        if (shimScript != null) {
+            shimScript.remove();
+            shimScript = null;
+        }
+        if (web != null) {
+            web.evaluateJavascript("try{delete window.AndroidApp}catch(e){window.AndroidApp=undefined}", null);
+        }
+    }
+
+    private String originGuardJs() {
+        return "(function(){if(window!==window.top||location.origin!=='https://sofaleya.github.io'){"
+            + "try{delete window.AndroidApp}catch(e){}return}"
+            + "var p=location.pathname;if(p!=='/luna'&&p!=='/luna/'&&p!=='/luna/index.html'){"
+            + "try{delete window.AndroidApp}catch(e){}}})();";
     }
 
     private String shimJs() {
         String cap = bridgeCap.replace("\\", "").replace("'", "");
-        return "(function(){if(window!==window.top)return;var C='" + cap + "';var N=window.LunaNative;if(!N||!C)return;"
+        return "(function(){if(window!==window.top)return;"
+            + "if(location.origin!=='https://sofaleya.github.io')return;"
+            + "var p=location.pathname;if(p!=='/luna'&&p!=='/luna/'&&p!=='/luna/index.html')return;"
+            + "var C='" + cap + "';var N=window.LunaNative;if(!N||!C)return;"
             + "window.AndroidApp={hasPillActions:function(){return N.hasPillActions(C)},"
             + "validPillSession:function(v){return N.validPillSession(C,v)},"
             + "pillStorage:function(s,o,d){return N.pillStorage(C,s,o,d)},"
@@ -82,16 +99,26 @@ public class MainActivity extends Activity {
             + "shareText:function(t){N.shareText(C,t)}}})();";
     }
 
-    private void installShim() {
+    private void installFinishedShim() {
         if (shimScript != null) {
             shimScript.remove();
             shimScript = null;
         }
-        if (!trustedPage || web == null) return;
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            shimScript = WebViewCompat.addDocumentStartJavaScript(web, shimJs(),
-                Collections.singleton(Pages.ORIGIN));
+        if (!trustedPage || web == null || bridgeCap.isEmpty() || !bridgeFeaturesOk()) return;
+        // Document-start only guards origin and path. Capability is injected into the finished document.
+        shimScript = WebViewCompat.addDocumentStartJavaScript(web, originGuardJs(),
+            Collections.singleton(Pages.ORIGIN));
+        web.evaluateJavascript(shimJs(), null);
+    }
+
+    private void finishBridge(String url) {
+        if (pageFailed || !lunaPage(url) || !bridgeFeaturesOk()) {
+            dropBridge();
+            return;
         }
+        trustedPage = true;
+        bridgeCap = java.util.UUID.randomUUID().toString();
+        installFinishedShim();
     }
 
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pillChanges = (prefs, key) -> {
@@ -173,7 +200,7 @@ public class MainActivity extends Activity {
                 // вход через Яндекс проходим внутри приложения: иначе ответ Яндекса вернётся
                 // в другое приложение/Chrome, и токен сохранится не здесь
                 if (Pages.stayInApp(u)) {
-                    if (!Pages.luna(u)) rotateBridge(null);
+                    if (!Pages.luna(u)) dropBridge();
                     return false;
                 }
                 openExternal(u);
@@ -182,18 +209,30 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                rotateBridge(url);
+                pageFailed = false;
+                dropBridge();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError error) {
+                if (req != null && req.isForMainFrame()) {
+                    pageFailed = true;
+                    dropBridge();
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse errorResponse) {
+                if (req != null && req.isForMainFrame()) {
+                    pageFailed = true;
+                    dropBridge();
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                markPage(url);
-                if (!lunaPage(url)) {
-                    rotateBridge(url);
-                    return;
-                }
-                if (bridgeCap.isEmpty()) rotateBridge(url);
-                else view.evaluateJavascript(shimJs(), null);
+                finishBridge(url);
+                if (!trustedPage || bridgeCap.isEmpty()) return;
                 view.evaluateJavascript(BRIDGE_JS, null);
                 view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
                     Uri.parse(Pages.ORIGIN));

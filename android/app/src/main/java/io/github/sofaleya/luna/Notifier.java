@@ -72,10 +72,14 @@ final class Notifier {
             if (events.length() > 0) return reply.put("events", events.toJSONArray(events.names()));
             JSONObject eligible = request.getJSONObject("eligible");
             JSONArray plan = request.getJSONArray("items"), next = new JSONArray();
+            JSONObject delivered = delivered(c);
             active.keys().forEachRemaining(key -> {
                 if (!eligible.has(key)) cancel.add(key);
             });
-            for (String key : cancel) active.remove(key);
+            for (String key : cancel) {
+                active.remove(key);
+                dropDelivered(delivered, key);
+            }
             // Android may deliver an inexact alarm late. A schedule refresh
             // keeps that alarm, but never resurrects one already delivered.
             JSONArray old = items(c);
@@ -83,6 +87,7 @@ final class Notifier {
             for (int i = 0; i < old.length(); i++) queued.add(identity(old.getJSONObject(i)));
             for (int i = 0; i < plan.length(); i++) {
                 JSONObject item = plan.getJSONObject(i);
+                if (alreadyDelivered(delivered, item)) continue;
                 if (item.optBoolean("onlyIfQueued") && !queued.contains(identity(item))) continue;
                 String target = item.optString("target");
                 JSONObject record = active.optJSONObject(target);
@@ -91,7 +96,8 @@ final class Notifier {
             }
             commit(p.edit().putString("state", request.getString("state"))
                 .putString("eligible", eligible.toString()).putString("items", next.toString())
-                .putString("active", active.toString()).putString("events", events.toString()));
+                .putString("active", active.toString()).putString("events", events.toString())
+                .putString("delivered", delivered.toString()));
         } else throw new JSONException("Unknown operation");
         for (String key : cancel) manager(c).cancel(key, 1);
         schedule(c);
@@ -100,6 +106,43 @@ final class Notifier {
 
     private static String identity(JSONObject item) {
         return item.optString("id") + ":" + item.optLong("at") + ":" + item.optString("target");
+    }
+
+    private static JSONObject delivered(Context c) throws JSONException {
+        return new JSONObject(prefs(c).getString("delivered", "{}"));
+    }
+
+    static String kindOf(String id) {
+        if (id == null) return "";
+        // Primary ids are p+YYYY-MM-DD (11 chars). Years 2020-2029 also start with p2.
+        if (id.startsWith("p2") && id.length() == 12) return "repeat";
+        if (id.startsWith("p") && id.length() == 11) return "primary";
+        if (id.startsWith("l") && id.length() == 11) return "last";
+        if (id.startsWith("b") && id.length() == 11) return "period";
+        return id;
+    }
+
+    static String deliveryKey(JSONObject item) {
+        String target = item.optString("target");
+        String kind = kindOf(item.optString("id"));
+        return target.isEmpty() ? item.optString("id") : target + "|" + kind;
+    }
+
+    private static boolean alreadyDelivered(JSONObject delivered, JSONObject item) {
+        return delivered.has(deliveryKey(item));
+    }
+
+    private static void markDelivered(JSONObject delivered, String key) throws JSONException {
+        if (key != null && !key.isEmpty()) delivered.put(key, System.currentTimeMillis());
+    }
+
+    private static void dropDelivered(JSONObject delivered, String target) {
+        if (target == null || target.isEmpty()) return;
+        java.util.ArrayList<String> drop = new java.util.ArrayList<>();
+        delivered.keys().forEachRemaining(key -> {
+            if (key.equals(target) || key.startsWith(target + "|")) drop.add(key);
+        });
+        for (String key : drop) delivered.remove(key);
     }
 
     private static PendingIntent alarm(Context c) {
@@ -116,9 +159,11 @@ final class Notifier {
     static synchronized void realignLocalTimes(Context c) throws JSONException {
         JSONArray queue = items(c), next = new JSONArray();
         String pillTime = pillTime(c);
+        JSONObject delivered = delivered(c);
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject item = queue.getJSONObject(i);
+            if (alreadyDelivered(delivered, item)) continue;
             long at = localAt(item.optString("id"), pillTime);
             if (at > 0) item.put("at", at);
             String key = item.optString("id") + ":" + item.optString("target");
@@ -201,17 +246,22 @@ final class Notifier {
         long now = System.currentTimeMillis();
         JSONArray queue = items(c), rest = new JSONArray();
         JSONObject active = object(c, "active"), eligible = object(c, "eligible");
+        JSONObject delivered = delivered(c);
         JSONObject display = new JSONObject();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject item = queue.getJSONObject(i);
             long at = item.getLong("at");
             if (at > now) { rest.put(item); continue; }
             if (now-at >= MAX_DELAY) continue;
+            if (alreadyDelivered(delivered, item)) continue;
             String target = item.optString("target");
-            if (target.isEmpty()) show(c, item, null, null);
-            else if (eligible.has(target)) {
+            if (target.isEmpty()) {
+                show(c, item, null, null);
+                markDelivered(delivered, deliveryKey(item));
+            } else if (eligible.has(target)) {
                 if (!active.has(target)) active.put(target, new JSONObject());
                 display.put(target, true);
+                markDelivered(delivered, deliveryKey(item));
             }
         }
         for (java.util.Iterator<String> it = active.keys(); it.hasNext();) {
@@ -220,11 +270,15 @@ final class Notifier {
             long wake = record.optLong("wake");
             if (wake > 0 && wake <= now) {
                 record.remove("wake");
-                if (now-wake < MAX_DELAY) display.put(key, true);
+                if (now-wake < MAX_DELAY) {
+                    display.put(key, true);
+                    markDelivered(delivered, key + "|snooze");
+                }
             }
             if (display.has(key)) record.put("token", UUID.randomUUID().toString()).put("posted", now);
         }
-        commit(prefs(c).edit().putString("items", rest.toString()).putString("active", active.toString()));
+        commit(prefs(c).edit().putString("items", rest.toString()).putString("active", active.toString())
+            .putString("delivered", delivered.toString()));
         for (java.util.Iterator<String> it = display.keys(); it.hasNext();) {
             String key = it.next();
             show(c, null, key, active.getJSONObject(key).getString("token"));
@@ -273,6 +327,9 @@ final class Notifier {
             }
             active.remove(target);
             eligible.remove(target);
+            JSONObject delivered = delivered(c);
+            dropDelivered(delivered, target);
+            edit.putString("delivered", delivered.toString());
         } else return;
         JSONArray queue = items(c), rest = new JSONArray();
         for (int i = 0; i < queue.length(); i++) {

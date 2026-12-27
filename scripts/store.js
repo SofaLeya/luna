@@ -65,7 +65,11 @@ function storeRawProfile({ boot = false, strict = false } = {}) {
       return { raw, readError:false };
     } catch { return { raw:null, readError:true }; }
   };
-  if (boot ? !!window.AndroidApp?.hasPillActions : typeof pillBridge !== 'undefined' && pillBridge) {
+  const nativeReady = boot ? !!window.AndroidApp?.hasPillActions : typeof pillBridge !== 'undefined' && pillBridge;
+  if (window.LunaNative && !nativeReady) {
+    return { raw:null, src:'android-error', bridgeError:true, absent:false, readError:false };
+  }
+  if (nativeReady) {
     try {
       const reply = boot ? JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')) : pillRequest('load');
       if(!reply || reply.error || (reply.state != null && typeof reply.state !== 'string')) throw Error('Android storage unavailable');
@@ -601,6 +605,7 @@ async function storeWipeLocal() {
     storeRestoreStorage(prev);
     return { ok: false, err: 'Не удалось очистить локальное хранилище. Профиль оставлен.' };
   }
+  try { localStorage.removeItem('luna-yd-oauth'); localStorage.removeItem('luna-yd-pending'); } catch (e) {}
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
     catch (e) {

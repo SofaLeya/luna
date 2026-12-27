@@ -1,4 +1,4 @@
-"""API 35 emulator: timezone realign with the app closed, then untrusted bridge probes."""
+"""API 35 emulator: production bridge, mock OAuth, then delivered primary across timezone."""
 import json
 import subprocess
 import time
@@ -24,6 +24,7 @@ def items():
 
 
 phase('bridge')
+phase('oauth-restart')
 before = items()
 adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/London')
 time.sleep(2)
@@ -33,6 +34,20 @@ if before:
     for old, new in zip(before, after):
         if old.get('id', '').startswith(('p', 'l', 'b')):
             assert old.get('id') == new.get('id')
+adb('shell', 'am', 'force-stop', APP)
+adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')
+time.sleep(2)
+
+phase('deliver')
+adb('shell', 'cmd', 'alarm', 'set-timezone', 'Pacific/Honolulu')
+time.sleep(2)
+try:
+    now = int(adb('shell', 'date', '+%s').strip())
+    adb('shell', 'cmd', 'alarm', 'set-time', str((now - 3600) * 1000))
+except Exception:
+    pass
+time.sleep(2)
+phase('reopen')
 adb('shell', 'am', 'force-stop', APP)
 adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')
 time.sleep(2)

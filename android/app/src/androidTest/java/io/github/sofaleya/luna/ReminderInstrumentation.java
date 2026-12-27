@@ -57,11 +57,26 @@ public class ReminderInstrumentation extends Instrumentation {
     }
 
     private String postPill(WebView web) throws Exception {
+        return postPill(web, false);
+    }
+
+    private String postPill(WebView web, boolean withRepeat) throws Exception {
         String target = new org.json.JSONArray("["+evaluate(web,"doseTarget(today())")+"]").getString(0);
+        String items = withRepeat
+            ? "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1},{id:'p2'+today(),target:doseTarget(today()),at:Date.now()+7200000}]"
+            : "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1}]";
         String reply = evaluate(web,"pillRequest('save',{state:JSON.stringify(S),eligible:{[doseTarget(today())]:today()},"+
-            "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1}],acknowledged:[]}).error || 'saved'");
+            items+",acknowledged:[]}).error || 'saved'");
         if (!"\"saved\"".equals(reply)) throw new AssertionError("Save failed: "+reply);
         return target;
+    }
+
+    private final class JSONObjectState {
+        boolean takenToday() throws Exception {
+            String raw = Notifier.prefs(getTargetContext()).getString("state", "{}");
+            return new org.json.JSONObject(raw).optJSONObject("taken") != null
+                && new org.json.JSONObject(raw).getJSONObject("taken").length() > 0;
+        }
     }
 
     private android.app.Notification posted(String tag) {
@@ -89,6 +104,8 @@ public class ReminderInstrumentation extends Instrumentation {
                     }
                 });
                 android.webkit.WebViewClient production = web.getWebViewClient();
+                if (production == null || !production.getClass().getName().startsWith("io.github.sofaleya.luna.MainActivity"))
+                    throw new AssertionError("Expected production WebViewClient, got " + production);
                 web.setWebViewClient(new android.webkit.WebViewClient() {
                     @Override public WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
                         return site(req);
@@ -100,6 +117,12 @@ public class ReminderInstrumentation extends Instrumentation {
                         production.onPageStarted(v, url, favicon);
                     }
                     @Override public void onPageFinished(WebView v,String url) { production.onPageFinished(v,url); }
+                    @Override public void onReceivedError(WebView v, android.webkit.WebResourceRequest req, android.webkit.WebResourceError error) {
+                        production.onReceivedError(v, req, error);
+                    }
+                    @Override public void onReceivedHttpError(WebView v, android.webkit.WebResourceRequest req, WebResourceResponse errorResponse) {
+                        production.onReceivedHttpError(v, req, errorResponse);
+                    }
                 });
                 web.loadUrl("https://sofaleya.github.io/luna/?device-test");
             });
@@ -134,6 +157,40 @@ public class ReminderInstrumentation extends Instrumentation {
                 waitFor(web, "location.host==='sofaleya.github.io' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
                 String restored = evaluate(web, "!JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')).error");
                 if (!"true".equals(restored)) throw new AssertionError("Return from OAuth lost storage: " + restored);
+                evaluate(web, "S.setup=true;S.since=today();P().packs=[today()];S.days[today()]={note:'keep'};save();"+
+                    "ydSet({tok:'old-mock',exp:Date.now()+60000});"+
+                    "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
+                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test#access_token=stolen-mock&state=deadbeef"));
+                waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && S.days[today()].note==='keep'");
+                evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
+                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test#access_token=mock-token&state="+"ab".repeat(16)+"&expires_in=3600"));
+                waitFor(web, "!!document.getElementById('ydok') && ydOn()===false && location.hash===''");
+                evaluate(web, "document.getElementById('ydok').click()");
+                waitFor(web, "ydGet().tok==='mock-token' && ydOn()===true && S.days[today()].note==='keep'");
+            } else if ("oauth-restart".equals(phase)) {
+                waitFor(web, "typeof S==='object' && S.days[today()] && S.days[today()].note==='keep'");
+                evaluate(web, "localStorage.setItem('luna-yd-pending', JSON.stringify({tok:'pending-mock',exp:Date.now()+60000}))");
+                runOnMainSync(() -> web.reload());
+                waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='mock-token'");
+            } else if ("deliver".equals(phase)) {
+                evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
+                    "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");
+                String target=postPill(web, true);
+                long deadline=SystemClock.elapsedRealtime()+30000;
+                while (posted(target)==null && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(100);
+                if (posted(target)==null) throw new AssertionError("Missing pill notification");
+                String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
+                if (!delivered.contains("|primary")) throw new AssertionError("Primary delivery id missing: " + delivered);
+            } else if ("reopen".equals(phase)) {
+                waitFor(web, "typeof nativeSchedule==='function' && S.days[today()] && S.days[today()].note==='keep'");
+                evaluate(web, "nativeSchedule()");
+                String items = Notifier.prefs(getTargetContext()).getString("items", "[]");
+                if (items.contains("\"p"+evaluate(web,"today()").replace("\"","")+"\""))
+                    throw new AssertionError("Primary was requeued after reopen: " + items);
+                if (!items.contains("p2")) throw new AssertionError("Intentional repeat missing: " + items);
+                if (new JSONObjectState().takenToday()) throw new AssertionError("Dose mark changed");
+                String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
+                if (!delivered.contains("|primary")) throw new AssertionError("Delivery id lost: " + delivered);
             } else if ("seed".equals(phase)) {
                 // A foreground click must update both the live WebView and its durable snapshot.
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
