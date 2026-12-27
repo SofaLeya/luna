@@ -162,10 +162,11 @@ public class ReminderInstrumentation extends Instrumentation {
                     "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
                 runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-oauth-stolen"));
                 waitFor(web, "typeof S==='object' && !!window.lunaPillSession && ydGet().tok==='old-mock'");
-                evaluate(web, "location.hash='access_token=stolen-mock&state=deadbeef'");
+                evaluate(web, "location.hash='access_token=stolen-mock&state=deadbeef';ydConsumeCallback()");
                 waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && S.days[today()].note==='keep'");
                 evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));"+
-                    "location.hash='access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600'");
+                    "location.hash='access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600';"+
+                    "ydConsumeCallback();ydMaybeConfirm();");
                 waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='old-mock' && location.hash===''");
                 evaluate(web, "window.fetch=async()=>({ok:false,status:503,json:async()=>({}),text:async()=>''});"+
                     "document.getElementById('ydok').click()");
@@ -175,6 +176,8 @@ public class ReminderInstrumentation extends Instrumentation {
                 evaluate(web, "ydSet({tok:'mock-token',exp:Date.now()+60000});"+
                     "localStorage.setItem('luna-yd-pending', JSON.stringify({tok:'pending-mock',exp:Date.now()+60000}))");
                 runOnMainSync(() -> web.reload());
+                waitFor(web, "typeof ydMaybeConfirm==='function' && !!window.lunaPillSession");
+                evaluate(web, "ydMaybeConfirm()");
                 waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='mock-token' && ydPending() && ydPending().tok==='pending-mock'");
             } else if ("deliver".equals(phase)) {
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+

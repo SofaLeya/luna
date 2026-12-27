@@ -1344,7 +1344,7 @@ function ydConsumeCallback(){
   }else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'');
 }
 ydConsumeCallback();
-window.addEventListener('hashchange',()=>{ydConsumeCallback();if(typeof ydMaybeConfirm==='function')ydMaybeConfirm()});
+window.addEventListener('hashchange',()=>{ydConsumeCallback();setTimeout(()=>{if(typeof ydMaybeConfirm==='function')ydMaybeConfirm()},0)});
 if(ydPending()?.tok)YD.needConfirm=true;
 function ydLogin(){
   const state=ydState();
