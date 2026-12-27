@@ -1320,7 +1320,7 @@ function ydBase(){try{const t=localStorage.getItem(YD.bkey);return t?JSON.parse(
 function ydBaseSet(d){try{localStorage.setItem(YD.bkey,JSON.stringify(d))}catch(e){}}
 function ydRead(key){try{return JSON.parse(localStorage.getItem(key)||'null')}catch(e){return null}}
 function ydWrite(key,val){try{if(val)localStorage.setItem(key,JSON.stringify(val));else localStorage.removeItem(key)}catch(e){}}
-function ydClearHash(){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}try{if(location.hash)location.hash=''}catch(e){}}
+function ydClearHash(){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
 function ydOauthTake(){const pending=ydRead(YD.okey);ydWrite(YD.okey,null);return pending}
 function ydPending(){return ydRead(YD.pkey)}
 function ydPendingSet(val){ydWrite(YD.pkey,val)}
