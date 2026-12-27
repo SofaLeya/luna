@@ -32,7 +32,7 @@ function calendarDetail(focus, now, startsList, cycle, active) {
     <div><b>Выберите день</b><small>Выбранная дата: ${fmt(focus)} ${parse(focus).getFullYear()}</small></div>
     <button class="linkbtn" id="calendar-selection">Вернуться к дате</button></section>`;
   const day = S.days[focus]||{};
-  const cycleDayNumber = cycleDay(focus,startsList);
+  const cycleDayNumber = shownCycleDay(focus,startsList);
   const predicted = !day.flow && periodProjection(focus,now,cycle,active);
   const estimate = cycle && fertileWindow(focus,cycle);
   const fertile = estimate && focus>=estimate.start && focus<=estimate.end;
@@ -40,7 +40,7 @@ function calendarDetail(focus, now, startsList, cycle, active) {
   const plans = (S.plans||[]).filter(plan=>focus>=plan.from&&focus<=plan.to);
   const status = [
     day.flow ? `Кровотечение: ${FLOW[day.flow]||'отмечено'}` : predicted ? 'Прогноз месячных' : '',
-    fertile && !day.flow ? 'Прогноз фертильных дней' : '', pill?.label,
+    fertile && !day.flow ? 'Прогноз фертильных дней · не для контрацепции' : '', pill?.label,
     day.mood && `Настроение: ${esc(day.mood)}`,
     day.sym?.length && `Симптомы: ${esc(day.sym.join(', '))}`,
     day.meds?.length && `Препараты: ${esc(day.meds.map(m=>m.n).join(', '))}`,
@@ -89,6 +89,7 @@ function calView() {
       ${calSel.a?`Выберите конец периода с ${fmt(calSel.a)}.`:'Выберите первый день.'}</span>
       <button class="btn small" id="calendar-range-cancel">Отмена</button></div>`;
   } else html+='<div id="period-actions" hidden></div>';
+  if(cycle?.stale||cycle?.pending)html+=`<p class="empty-note" role="status">${naturalNotice(cycle)}</p>`;
   html+='<div id="calcard"><div class="grid">';
   html+=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(day=>`<div class="wd">${day}</div>`).join('');
   for(let i=0;i<count;i++){

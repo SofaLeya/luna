@@ -191,7 +191,11 @@ function predBleed(k,estimate){
 }
 function nextPack(k){const pi=packInfo(k);return pi?add(pi.end,1):null}
 function nextBleedStart(k,estimate){
-  if(S.mode!=='pill')return natural().next;
+  if(S.mode!=='pill'){
+    const n=natural();
+    if(!n.next)return null;
+    return k<=n.next||(n.pending&&k<=n.windowEnd)?n.next:add(n.next,Math.ceil(diff(n.next,k)/n.avg)*n.avg);
+  }
   estimate=estimate||pillBleedEstimate();
   for(let i=0;i<70;i++){
     const x=add(k,i);
@@ -241,11 +245,34 @@ function natural(){
   const personal=!!(C().auto&&h);
   const avg=personal?hist:C().len;
   const lastStart=st[st.length-1]||null;
-  return{avg,len:C().dur,next:lastStart?add(lastStart,avg):null,lastStart,count:h?.count||0,hist,personal};
+  const expected=lastStart?add(lastStart,avg):null;
+  // A calendar estimate is anchored to the last recorded start. Once that
+  // date has passed without a new recorded start, do not invent missed
+  // cycles or roll the anchor forward just to produce a future date.
+  // The estimate can still be within its existing predicted duration or
+  // observed range. Only invalidate it once that window is over.
+  const windowEnd=expected?add(lastStart,Math.max(avg+C().dur-1,personal?h.max:avg)):null;
+  const stale=!!windowEnd&&windowEnd<today();
+  const pending=!!expected&&expected<today()&&!stale;
+  return{avg,len:C().dur,next:stale?null:expected,expected,windowEnd,stale,pending,lastStart,count:h?.count||0,hist,personal};
 }
 function starts(){return episodes().filter(e=>e.max>=2).map(e=>e.start)}
 let _st=null;
 function cycleDay(k,st){st=st||starts();let s=null;for(const x of st){if(x<=k)s=x;else break}return s?diff(s,k)+1:null}
+function shownCycleDay(k,st){
+  const day=cycleDay(k,st);
+  if(S.mode!=='natural'||!day)return day;
+  // A later observed start bounds a historical cycle, even if it was longer
+  // than the current average. Only suppress unbounded days past the estimate.
+  const bounded=(st||starts()).some(start=>start>k&&start<=today());
+  return bounded||day<=natural().avg||episodes().some(e=>e.max>=2&&e.start<=k&&e.end>=k)?day:null;
+}
+function naturalNotice(n=natural()){
+  if(n.stale)return 'Расчётная дата '+fmt(n.expected)+' уже прошла. Последнее начало: '+fmt(n.lastStart)+' '+parse(n.lastStart).getFullYear()+'. Уточните отметки.';
+  if(n.pending)return 'Расчётная дата '+fmt(n.expected)+' прошла, окно до '+fmt(n.windowEnd)+'. Отметьте фактическое начало.';
+  return 'Отметьте начало месячных, чтобы появился прогноз.';
+}
+function naturalBasis(n){return n.personal?'по истории цикла':n.count?'по настройкам':'по настройкам · мало истории'}
 function curPeriod(t){
   const eps=episodes();const e=eps[eps.length-1];
   if(!e||S.ended[e.start])return e&&e.start<=t&&e.end>=t?{e,today:true,day:diff(e.start,t)+1,closed:true}:null;
@@ -256,7 +283,7 @@ function curPeriod(t){
 
 function hero(t){
   const cp=curPeriod(t),D=(n)=>n+' '+plural(n,'день','дня','дней');
-  const day=cycleDay(t);
+  const day=shownCycleDay(t);
   let h=`<div class="hero"><div class="hero-cycle">День цикла <b class="cycle-dial">${day||'—'}</b></div><div class="hk">Месячные</div>`;
   if(cp&&cp.today){
     const next=nextBleedStart(add(cp.e.end,1));
@@ -268,10 +295,9 @@ function hero(t){
     h+=`<div class="hb">${cp.day}-й день?</div><div class="hs">Вчера были. Сегодня ещё идут?</div><div class="row hbtn"><button class="btn main sm2" data-cont>Да, идут</button><button class="btn" data-end>Нет, закончились</button></div><button type="button" class="btn period-remove" data-cancel>Убрать отметки месячных</button>`;
   }else{
     const n=S.mode==='natural'?natural():null;
-    const late=n&&n.next&&n.next<t?diff(n.next,t):0;
     const ns=nextBleedStart(t);
     const pf=S.mode==='pill'?pillHeroForecast(t):null;
-    if(late>0)h+=`<div class="hb">задержка ${D(late)}</div><div class="hs">ждали ${fmtW(n.next)}</div>`;
+    if(n?.stale||n?.pending)h+=`<div class="hb">Уточни даты</div><div class="hs">${naturalNotice(n)}</div>`;
     else if(pf){
       const d=diff(t,pf.date),pi=packInfo(t);
       const status=d===0?'сегодня':d===1?'завтра':d>1?'через '+D(d):'на '+D(-d)+' позже';
@@ -279,8 +305,8 @@ function hero(t){
       const basis=pf.estimate.source==='cycle'?'по истории цикла':pf.estimate.personal?'по истории':'по настройкам';
       h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`;
     }
-    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${n.personal?'<br>по истории цикла':''}</div>`;
-    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
+    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${'<br>'+naturalBasis(n)}</div>`;
+    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?'<br>'+naturalBasis(n):''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">Нет календарного прогноза</div><div class="hs">расписание без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
     h+=`<div class="period-start-actions"><button type="button" class="btn main sm2" data-start aria-describedby="period-start-hint">Начало месячных</button><p id="period-start-hint">${periodLength()===1?'Отметим только сегодня':'Отметим сегодня и ещё '+D(periodLength()-1)}</p><button type="button" class="btn period-date" data-start-other>${icon('calendar')} Выбрать дату</button></div>`;
@@ -376,15 +402,15 @@ function cycStats(){
   return{rows,avgC:last.length?Math.round(last.reduce((a,r)=>a+r.cyc,0)/last.length):null,avgP:done.length?Math.round(done.reduce((a,r)=>a+r.e.n,0)/done.length):null,nC:last.length};
 }
 function statsView(){
-  const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null;
-  const next=current?{k:current.date}:forecast(1).find(event=>event.t==='p');
+  const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null,n=S.mode==='natural'?natural():null;
+  const next=n?(n.next?{k:n.next}:null):current?{k:current.date}:forecast(1).find(event=>event.t==='p');
   const duration=n=>n+' '+plural(n,'день','дня','дней');
   return `<section class="card cycle-summary"><h2>Мой цикл</h2>
     <div class="stat">
       <div><span>Средняя длина цикла</span><b>${cs.avgC?duration(cs.avgC):'Мало данных'}</b></div>
       <div><span>Средняя длительность месячных</span><b>${cs.avgP?duration(cs.avgP):'Мало данных'}</b></div>
     </div>
-    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong></div>
+    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong>${(n?.stale||n?.pending)?`<small>${naturalNotice(n)}</small>`:n?.next?`<small>${naturalBasis(n)}</small>`:''}</div>
   </section>`+forecastCard()+chronologyCard(cs.rows)+notesCard()+
     disclosure('stats-extra','Дополнительная аналитика',analysisDetails());
 }
@@ -513,6 +539,11 @@ function bleedOwner(k){
   return S.mode==='pill'?pillBleedWindow(k)?.owner||null:null;
 }
 function forecast(n){
+  if(S.mode==='natural'){
+    const cycle=natural();
+    if(!cycle.next)return [];
+    return Array.from({length:n},(_,i)=>({t:'p',k:add(cycle.next,i*cycle.avg)})).filter(e=>e.k<=add(today(),300));
+  }
   const out=[],t=today(),end=add(t,300),estimate=S.mode==='pill'?pillBleedEstimate():null;let prev=predBleed(add(t,-1),estimate),cnt=0;
   for(let k=t;k<=end&&cnt<n;k=add(k,1)){
     const pb=predBleed(k,estimate);
@@ -527,8 +558,8 @@ function forecastCard(){
     ${analysisWeek(event.k,event.t==='p'?'period':'pill')}
     <div class="analysis-week-caption">${event.t==='p'?`Около ${C().dur} д.`:`Начало новой пачки${event.sk?' без перерыва':''}`}</div></div>`);
   return disclosure('stats-forecast','Вперёд',events.length
-    ?`<p class="empty-note">Расчётные даты по текущим записям и схеме.</p>`+previewList('forecast',events,3)
-    :'<p class="empty-note">Пока мало данных для прогноза.</p>',{open:true});
+    ?`<p class="empty-note">Расчётные даты ${S.mode==='natural'?naturalBasis(natural()):'по текущим записям и схеме'}.</p>${S.mode==='natural'&&natural().pending?`<p class="empty-note">${naturalNotice()}</p>`:''}`+previewList('forecast',events,3)
+    :`<p class="empty-note">${S.mode==='natural'?naturalNotice():'Пока мало данных для прогноза.'}</p>`,{open:true});
 }
 function planHits(pl){const d=[];for(let k=pl.from;k<=pl.to;k=add(k,1))if(predBleed(k)||((S.days[k]||{}).flow>1))d.push(k);return d}
 function plansCard(){
@@ -538,7 +569,7 @@ function plansCard(){
   pls.forEach(({p,i})=>{
     const hits=planHits(p);
     h+=`<div class="plan-it"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${esc(p.name||'Важные даты')}</b><div class="mut sm">${fmt(p.from)}${p.to!==p.from?' - '+fmt(p.to):''}</div></div><button class="linkbtn" style="margin:0" data-plan-del="${i}">удалить</button></div>`;
-    if(!hits.length)h+=`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
+    if(!hits.length)h+=S.mode==='natural'&&!natural().next?`<div class="dim sm">Пока нет прогноза для сравнения дат.</div>`:`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
     else{
       h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div><div class="dim sm">Это прогноз, схема приёма не меняется.</div>`;
     }
@@ -749,7 +780,7 @@ function openDay(k){
   const dd=Object.assign({flow:0,sym:[],note:'',mood:'',pads:0,meds:[],w:0,temp:0,sx:false},previous);
   dd.sym=[...(dd.sym||[])];
   dd.meds=[...(dd.meds||[])];
-  const pi=S.mode==='pill'?packInfo(k):null,cd=cycleDay(k);
+  const pi=S.mode==='pill'?packInfo(k):null,cd=shownCycleDay(k);
   const rest=pi&&!pi.active&&P().type==='break';
   let taken=S.taken[k], pillChanged=false;
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
@@ -1192,7 +1223,7 @@ function petSay(t){
   if(pi&&S.taken[t])return{m:'happy',s:pickBy(['Таблетка выпита ✨','Галочка на месте!','Отмечено, молодец 💊','Всё по плану ✨'],seed)};
   const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=3)return{m:'idle',s:`Через ${d} ${plural(d,'день','дня','дней')} могут начаться месячные. Запасы на месте?`}}
   if(h>=23)return{m:'sleep',s:'Пора баиньки 🌙'};
-  const cd=cycleDay(t);
+  const cd=shownCycleDay(t);
   return{m:'idle',s:pickBy([cd?`День цикла ${cd}. Всё спокойно 🌙`:'Привет! 🌙','Я тут 🐾','Как ты сегодня?',h<12?'Доброе утро ☀️':'Хорошего вечера ✨'],seed)};
 }
 /* ---------- приложение для Android (apk): уведомления и цвет полосок ---------- */
@@ -1265,17 +1296,19 @@ function nativeSchedule(){
 }
 function apkBlock(){
   if(!APP)return '';
-  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<a class="btn small" href="${APKURL}" style="text-decoration:none">Скачать</a>`:''}</div>`;
+  return `<h4>📱 Приложение</h4><div class="sm">Версия ${apkCur()||'?'}${apkLatest()>apkCur()?` · есть новая ${apkLatest()}`:''}</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkchk">Проверить обновление</button>${apkLatest()>apkCur()?`<span class="sm">Обновите Луну в RuStore</span>`:''}</div>`;
 }
 function notifControls(){
   if(!APP)return '';
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
   let ok=true;try{ok=AndroidApp.notificationsAllowed()}catch(e){}
   const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
+  let exact=true;try{if(AndroidApp.exactAlarmsAllowed)exact=AndroidApp.exactAlarmsAllowed()}catch(e){}
   return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
+  ${exact?'':'<div class="sm" style="color:var(--warn)">Точные будильники Android выключены: напоминание придёт неточно и может появиться позже выбранного времени.</div>'}
   ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная по расписанию'):''}
   ${cb('period','За день до месячных')}
-  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна».</div>`;
+  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Очередь напоминаний рассчитана на 30 дней. Если не открывать Луну дольше, напоминания закончатся до следующего запуска. Если точные будильники Android недоступны, напоминание придёт неточно и может появиться позже выбранного времени.</div>`;
 }
 function notifBox(){
   if(!APP)return '';
@@ -1293,24 +1326,14 @@ function bindNotif(sh){
 }
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
 /* новая версия apk: раз в день (после 10:00) смотрим номер сборки в Releases и сравниваем со своим */
-const APKURL='https://github.com/sofaleya/luna/releases/latest/download/luna.apk';
 function apkCur(){try{return +AndroidApp.versionCode()||0}catch(e){return 0}}
-function apkLatest(){try{return +localStorage.getItem('luna-apklast')||0}catch(e){return 0}}
+function apkLatest(){return 0}
 function apkCheck(force){
-  if(!APP)return;
-  try{const ts=+localStorage.getItem('luna-apkchk')||0,n=new Date();let mk=new Date(n.getFullYear(),n.getMonth(),n.getDate(),10).getTime();if(+n<mk)mk-=864e5;if(ts>=mk&&!force)return;localStorage.setItem('luna-apkchk',String(Date.now()))}catch(e){return}
-  fetch('https://api.github.com/repos/sofaleya/luna/releases/tags/apk').then(r=>r.ok?r.json():null).then(j=>{
-    const m=j&&String(j.body||'').match(/№(\d+)/);if(!m)return;
-    try{localStorage.setItem('luna-apklast',m[1])}catch(e){}
-    if(+m[1]>apkCur()){if(!document.querySelector('.sheet-bg'))render();if(force)toast('Есть новая версия!')}else if(force)toast('У тебя последняя версия ✓')
-  }).catch(()=>{if(force)toast('Не получилось проверить - нет связи')});
+  if(!APP||!force)return;
+  toast('Проверьте обновление Луны в RuStore');
 }
 function apkNote(){
-  if(!APP)return '';const lt=apkLatest();let skip=0;try{skip=+localStorage.getItem('luna-apkskip')||0}catch(e){}
-  if(!lt||lt<=apkCur()||skip>=lt)return '';
-  const synced=ydOn()&&YD.st==='ok';
-  const step1=synced?'<div class="sm">1. Данные уже в Яндекс Диске ✓</div>':`<div class="sm">1. На всякий случай сохрани копию данных:</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkbk">Сохранить копию</button></div>`;
-  return `<div class="alert info"><b>Есть новая версия Луны</b>${step1}<div class="sm" style="margin-top:8px">2. Скачай и открой файл, нажми "Установить". Удалять старую не нужно: встанет поверх, данные останутся.</div><div class="row"><a class="btn small" href="${APKURL}" style="text-decoration:none;color:var(--rose)">Скачать новую версию</a><button class="btn small" id="apklater">Позже</button></div></div>`;
+  return '';
 }
 function apkBind(){
   const b=document.getElementById('apkbk');if(b)b.onclick=exportData;
@@ -1320,18 +1343,64 @@ function apkBind(){
 /* ---------- синхронизация через Яндекс Диск ----------
    Данные лежат у самой хозяйки: "Приложения/Луна" на её Диске. Приложение видит только эту папку.
    Один файл luna.json + копии по дням в папке "Копии" (последние 14). */
-const YD={cid:'d7394ecf458b4e3da60b81e8220107bb',redir:'https://sofaleya.github.io/luna/',api:'https://cloud-api.yandex.net/v1/disk/resources',file:'app:/luna.json',dir:'app:/Копии',key:'luna-yd',bkey:'luna-yd-base',busy:false,again:false,t:null,st:'',msg:''};
+const YD={cid:'d7394ecf458b4e3da60b81e8220107bb',redir:'https://sofaleya.github.io/luna/',api:'https://cloud-api.yandex.net/v1/disk/resources',file:'app:/luna.json',dir:'app:/Копии',key:'luna-yd',bkey:'luna-yd-base',okey:'luna-yd-oauth',pkey:'luna-yd-pending',busy:false,again:false,t:null,st:'',msg:''};
 function ydGet(){try{return JSON.parse(localStorage.getItem(YD.key)||'{}')||{}}catch(e){return{}}}
 function ydSet(p){const m=ydGet();for(const k in p){if(p[k]===undefined)delete m[k];else m[k]=p[k]}try{localStorage.setItem(YD.key,JSON.stringify(m))}catch(e){}return m}
 function ydOn(){return !!(YD.cid&&ydGet().tok)}
 function ydBase(){try{const t=localStorage.getItem(YD.bkey);return t?JSON.parse(t):undefined}catch(e){return undefined}}
 function ydBaseSet(d){try{localStorage.setItem(YD.bkey,JSON.stringify(d))}catch(e){}}
-(function(){if(typeof STORE_BROKEN!=='undefined'&&STORE_BROKEN?.update)return;const h=location.hash||'';if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0)return;
-  const q=new URLSearchParams(h.slice(1));try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
-  if(q.get('access_token')){ydSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000,mod:undefined,sent:undefined});YD.justIn=true}
-  else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'')})();
-function ydLogin(){location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes'}
-function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey)}catch(e){}YD.st='';render()}
+function ydRead(key){try{return JSON.parse(localStorage.getItem(key)||'null')}catch(e){return null}}
+function ydWrite(key,val){try{if(val)localStorage.setItem(key,JSON.stringify(val));else localStorage.removeItem(key)}catch(e){}}
+function ydClearHash(){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}
+function ydOauthTake(){const pending=ydRead(YD.okey);ydWrite(YD.okey,null);return pending}
+function ydPending(){return ydRead(YD.pkey)}
+function ydPendingSet(val){ydWrite(YD.pkey,val)}
+function ydState(){const a=new Uint8Array(16);if(crypto&&crypto.getRandomValues)crypto.getRandomValues(a);else for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
+function ydConsumeCallback(){
+  const h=location.hash||'';
+  if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0&&h.indexOf('state=')<0)return;
+  const q=new URLSearchParams(h.slice(1));
+  ydClearHash();
+  if(typeof STORE_BROKEN!=='undefined'&&STORE_BROKEN?.update)return;
+  const pending=ydOauthTake();
+  const state=q.get('state')||'';
+  const fresh=pending&&pending.state&&state&&pending.state===state&&Date.now()-(pending.at||0)<30*60*1000;
+  if(!fresh){
+    if(q.get('access_token')||q.get('error'))YD.msg='Вход в Яндекс не подтверждён. Подключение не изменено.';
+    return;
+  }
+  if(q.get('access_token')){
+    ydPendingSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000});
+    YD.needConfirm=true;
+  }else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'');
+}
+ydConsumeCallback();
+window.addEventListener('hashchange',()=>{ydConsumeCallback();setTimeout(()=>{if(typeof ydMaybeConfirm==='function')ydMaybeConfirm()},0)});
+if(ydPending()?.tok)YD.needConfirm=true;
+function ydLogin(){
+  const state=ydState();
+  ydWrite(YD.okey,{state,at:Date.now()});
+  location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes&state='+encodeURIComponent(state);
+}
+function ydAskConfirm(){
+  const pending=ydPending();
+  if(!pending?.tok||document.getElementById('ydok'))return;
+  if(pinHash()&&!unlocked)return;
+  const had=ydOn();
+  sheet(`<h2>Подключить Яндекс Диск?</h2><p class="mut sm" style="margin:0 0 14px">${had?'Сейчас уже есть подключение. Новая синхронизация начнётся только после подтверждения аккаунта.':'Первая синхронизация начнётся только после подтверждения аккаунта.'} Данные на устройстве не изменятся, пока ты не подтвердишь.</p><div class="row set-confirm"><button class="btn" id="ydno">Отмена</button><button class="btn main" id="ydok" style="width:auto;padding:11px 18px;font-size:15px">Подтвердить</button></div>`,(sh,close)=>{
+    sh.querySelector('#ydno').onclick=()=>{ydPendingSet(null);YD.needConfirm=false;close();toast('Подключение Яндекса не изменено')};
+    sh.querySelector('#ydok').onclick=()=>{
+      const next=ydPending();
+      if(!next?.tok){close();return}
+      ydSet({tok:next.tok,exp:next.exp,mod:undefined,sent:undefined});
+      ydPendingSet(null);YD.needConfirm=false;close();
+      toast('Яндекс Диск подключён');
+      ydSync(true);
+    };
+  },{swipe:false,onClose:()=>{if(ydPending()?.tok){ydPendingSet(null);YD.needConfirm=false}}});
+}
+function ydMaybeConfirm(){if(YD.needConfirm||ydPending()?.tok)ydAskConfirm()}
+function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey);localStorage.removeItem(YD.okey);localStorage.removeItem(YD.pkey)}catch(e){}YD.st='';YD.needConfirm=false;render()}
 function ydReq(method,url){const ac=YD.ac;return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok},signal:ac&&ac.signal}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
 function ydOk(r){if(!r.ok)throw{code:r.status};return r}
 function ydMeta(){return ydReq('GET',YD.api+'?fields=modified&path='+encodeURIComponent(YD.file)).then(r=>r.status===404?null:ydOk(r).json())}
@@ -1459,11 +1528,11 @@ function keypad(title,sub,onDone,extra){
 }
 function lockNow(){
   if(!pinHash()||document.querySelector('.lock'))return;unlocked=false;
-  keypad('Луна','введи код',async(x,api)=>{if(await sha(x)===pinHash()){unlocked=true;api.close();if(typeof ACT!=='undefined'&&ACT&&!window._actDone){window._actDone=1;runAct()}}else api.fail('неверный код')},
+  keypad('Луна','введи код',async(x,api)=>{if(await sha(x)===pinHash()){unlocked=true;api.close();if(typeof ACT!=='undefined'&&ACT&&!window._actDone){window._actDone=1;runAct()}ydMaybeConfirm()}else api.fail('неверный код')},
     `<button class="linkbtn" id="pinforgot">Забыла код</button>`);
   const f=document.getElementById('pinforgot');if(f)armed(f,()=>{
     const synced=ydOn();
-    try{localStorage.removeItem(PINK);if(!synced)localStorage.removeItem(KEY);else{localStorage.removeItem(KEY);localStorage.removeItem(YD.bkey);ydSet({mod:undefined,sent:undefined})}}catch(e){}
+    try{localStorage.removeItem(PINK);if(!synced)localStorage.removeItem(KEY);else{localStorage.removeItem(KEY);localStorage.removeItem(YD.bkey);ydSet({mod:undefined,sent:undefined})}localStorage.removeItem(YD.okey);localStorage.removeItem(YD.pkey)}catch(e){}
     if(pillBridge)pillRequest('clear');
     location.reload()});
 }
@@ -1601,10 +1670,9 @@ function runAct(){if(!ACT||!S.setup)return;const t=today();
 if(typeof render==='function'){const lunaRender=render;render=function(){if(storeShellMissing()){const app=document.getElementById('app');const nav=document.querySelector('nav.tabs');if(nav)nav.classList.add('hide');if(app){app.dataset.screen='shell';app.innerHTML='<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-shell"><h2 style="margin:0 0 8px">Нужно перезагрузить Луну</h2><p class="mut" style="margin:0 0 10px">Часть файлов приложения не загрузилась. Данные на устройстве не изменены.</p><button class="btn" id="store-reload">Перезагрузить</button></div>';const b=document.getElementById('store-reload');if(b)b.onclick=()=>location.reload()}return}return lunaRender()}}
 if(!storeShellMissing()&&pillBridge)nativeSchedule();
 render();
-if(YD.justIn){YD.justIn=false;toast('Яндекс Диск подключён');}
 if(!storeShellMissing()){ydSync();setInterval(()=>ydSync(),5*60000)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{if(!storeShellMissing())nativeSchedule();if(!storeShellMissing()&&!storeBroken()&&pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();if(!storeShellMissing())ydSync()}});
-if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash())runAct();nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
+if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash()){runAct();ydMaybeConfirm()}nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
 if(!storeShellMissing()&&!storeBroken()&&saveInd.st!=='err')storeUpdateBootFinish();
 window.lunaBeforeUpdate=async({build,phase})=>{
   window.lunaUpdateGuardMessage='';

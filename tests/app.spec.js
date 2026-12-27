@@ -332,15 +332,22 @@ test('apk: расписание уведомлений уходит в Android',
   expect(await ev(page, `window.__sched.some(x=>x.id[0]==='b')`)).toBeFalsy();
 });
 
-test('apk: плашка о новой версии и "Позже"', async ({ page }) => {
+test('apk: проверка обновления не опирается на GitHub Releases', async ({ page }) => {
   await page.addInitScript(() => {
     window.AndroidApp = { setSchedule: () => {}, notificationsAllowed: () => true, askNotifications: () => true, setBars: () => {}, versionCode: () => 3 };
+    localStorage.setItem('luna-apklast', '99');
   });
-  await page.route('https://api.github.com/**', r => r.fulfill({ json: { body: 'Скачать...\nСборка №5' }, headers: { 'access-control-allow-origin': '*' } }));
+  let githubHits = 0;
+  await page.route('https://api.github.com/**', r => { githubHits++; return r.fulfill({ json: { body: 'Скачать...\nСборка №5' }, headers: { 'access-control-allow-origin': '*' } }); });
   await setup(page);
-  await expect(page.locator('.alert.info').first()).toContainText('Есть новая версия Луны');
-  await page.click('#apklater');
   await expect(page.locator('text=Есть новая версия Луны')).toHaveCount(0);
+  await expect(page.locator('text=У тебя последняя версия')).toHaveCount(0);
+  await page.click('#notifications');
+  await expect(page.locator('#apkchk')).toBeVisible();
+  await page.click('#apkchk');
+  await expect(page.locator('text=Проверьте обновление Луны в RuStore')).toBeVisible();
+  await expect(page.locator('a[href*="github.com/sofaleya/luna/releases"]')).toHaveCount(0);
+  expect(githubHits).toBe(0);
 });
 
 test('APK merges the captured dose after midnight and preserves unrelated edits', async ({page}) => {

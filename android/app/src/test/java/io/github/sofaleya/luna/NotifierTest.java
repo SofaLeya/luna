@@ -29,9 +29,8 @@ public class NotifierTest {
     private JSONObject plan() throws Exception {
         JSONObject state = new JSONObject().put("taken", new JSONObject()).put("note", "keep");
         JSONArray queue = new JSONArray();
-        for (long delay : new long[]{-1000, 7200000}) {
-            queue.put(new JSONObject().put("target", TARGET).put("at", System.currentTimeMillis()+delay));
-        }
+        queue.put(new JSONObject().put("id", "p"+DATE).put("target", TARGET).put("at", System.currentTimeMillis()-1000));
+        queue.put(new JSONObject().put("id", "p2"+DATE).put("target", TARGET).put("at", System.currentTimeMillis()+7200000));
         return new JSONObject().put("items", queue).put("eligible", new JSONObject().put(TARGET, DATE))
             .put("state", state.toString()).put("acknowledged", new JSONArray());
     }

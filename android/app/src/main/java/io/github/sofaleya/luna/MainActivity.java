@@ -24,23 +24,101 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.Collections;
 
 public class MainActivity extends Activity {
 
     private static final String START_URL = "https://sofaleya.github.io/luna/";
-    private static final String HOST = "sofaleya.github.io";
     private static final int FILE_REQ = 41;
 
     private WebView web;
+    private volatile boolean trustedPage;
+    private volatile String bridgeCap = "";
+    private volatile boolean pageFailed;
+    private ScriptHandler shimScript;
     private static boolean lunaPage(String url) {
-        if (url == null) return false;
-        Uri uri = Uri.parse(url);
-        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
-            && (uri.getPort() == -1 || uri.getPort() == 443)
-            && ("/luna/".equals(uri.getPath()) || "/luna/index.html".equals(uri.getPath()));
+        return Pages.luna(url);
+    }
+
+    private boolean fromTrustedPage() {
+        return trustedPage;
+    }
+
+    private boolean allowBridge(String cap) {
+        return BridgeAuth.allowed(trustedPage, bridgeCap, cap);
+    }
+
+    private boolean bridgeFeaturesOk() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+    }
+
+    private void dropBridge() {
+        trustedPage = false;
+        bridgeCap = "";
+        if (shimScript != null) {
+            shimScript.remove();
+            shimScript = null;
+        }
+        if (web != null) {
+            web.evaluateJavascript("try{delete window.AndroidApp}catch(e){window.AndroidApp=undefined}", null);
+        }
+    }
+
+    private String originGuardJs() {
+        return "(function(){if(window!==window.top||location.origin!=='https://sofaleya.github.io'){"
+            + "try{delete window.AndroidApp}catch(e){}return}"
+            + "var p=location.pathname;if(p!=='/luna'&&p!=='/luna/'&&p!=='/luna/index.html'){"
+            + "try{delete window.AndroidApp}catch(e){}}})();";
+    }
+
+    private String shimJs() {
+        String cap = bridgeCap.replace("\\", "").replace("'", "");
+        return "(function(){if(window!==window.top)return;"
+            + "if(location.origin!=='https://sofaleya.github.io')return;"
+            + "var p=location.pathname;if(p!=='/luna'&&p!=='/luna/'&&p!=='/luna/index.html')return;"
+            + "var C='" + cap + "';var N=window.LunaNative;if(!N||!C)return;"
+            + "window.AndroidApp={hasPillActions:function(){return N.hasPillActions(C)},"
+            + "validPillSession:function(v){return N.validPillSession(C,v)},"
+            + "pillStorage:function(s,o,d){return N.pillStorage(C,s,o,d)},"
+            + "shareFile:function(n,m,b,t){N.shareFile(C,n,m,b,t)},"
+            + "setSchedule:function(j){N.setSchedule(C,j)},"
+            + "versionCode:function(){return N.versionCode(C)},"
+            + "askNotifications:function(){return N.askNotifications(C)},"
+            + "notificationsAllowed:function(){return N.notificationsAllowed(C)},"
+            + "exactAlarmsAllowed:function(){return N.exactAlarmsAllowed(C)},"
+            + "setBars:function(h){N.setBars(C,h)},"
+            + "shareText:function(t){N.shareText(C,t)}}})();";
+    }
+
+    private void installFinishedShim() {
+        if (shimScript != null) {
+            shimScript.remove();
+            shimScript = null;
+        }
+        if (!trustedPage || web == null || bridgeCap.isEmpty() || !bridgeFeaturesOk()) return;
+        // Document-start only guards origin and path. Capability is injected into the finished document.
+        shimScript = WebViewCompat.addDocumentStartJavaScript(web, originGuardJs(),
+            Collections.singleton(Pages.ORIGIN));
+        web.evaluateJavascript(shimJs(), null);
+    }
+
+    private void finishBridge(String url) {
+        if (pageFailed || !lunaPage(url) || !bridgeFeaturesOk()) {
+            dropBridge();
+            return;
+        }
+        trustedPage = true;
+        bridgeCap = java.util.UUID.randomUUID().toString();
+        installFinishedShim();
     }
 
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pillChanges = (prefs, key) -> {
@@ -102,32 +180,66 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         // Always revalidate the web UI; localStorage/IndexedDB remain untouched.
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
-        web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        web.addJavascriptInterface(new Bridge(), "LunaNative");
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "LunaHost", Collections.singleton(Pages.ORIGIN),
+                (view, message, sourceOrigin, isMainFrame, replyProxy) ->
+                    onHostMessage(message, sourceOrigin, isMainFrame, replyProxy));
+        }
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
+                if (!req.isForMainFrame()) return !Pages.subframeAllowed(u);
                 // вход через Яндекс проходим внутри приложения: иначе ответ Яндекса вернётся
                 // в другое приложение/Chrome, и токен сохранится не здесь
-                if (HOST.equals(u.getHost()) || isYandex(u.getHost())) return false;
+                if (Pages.stayInApp(u)) {
+                    if (!Pages.luna(u)) dropBridge();
+                    return false;
+                }
                 openExternal(u);
                 return true;
             }
 
             @Override
-            public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(BRIDGE_JS, null);
-                if (lunaPage(url)) {
-                    view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
-                        Uri.parse("https://" + HOST));
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageFailed = false;
+                dropBridge();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError error) {
+                if (req != null && req.isForMainFrame()) {
+                    pageFailed = true;
+                    dropBridge();
                 }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse errorResponse) {
+                if (req != null && req.isForMainFrame()) {
+                    pageFailed = true;
+                    dropBridge();
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                finishBridge(url);
+                if (!trustedPage || bridgeCap.isEmpty()) return;
+                view.evaluateJavascript(BRIDGE_JS, null);
+                view.postWebMessage(new android.webkit.WebMessage("luna-pill/" + pillSession),
+                    Uri.parse(Pages.ORIGIN));
             }
         });
 
+        Notifier.ensureChannel(this);
         Notifier.prefs(this).registerOnSharedPreferenceChangeListener(pillChanges);
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -178,7 +290,7 @@ public class MainActivity extends Activity {
     private static String startFrom(Intent i) {
         if (i == null || i.getData() == null) return null;
         Uri u = i.getData();
-        if (!HOST.equals(u.getHost())) return null;
+        if (!Pages.luna(u)) return null;
         String q = u.getEncodedQuery();
         return q == null ? null : START_URL + "?" + q;
     }
@@ -188,10 +300,6 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         String u = startFrom(intent);
         if (u != null && web != null) web.loadUrl(u);
-    }
-
-    private static boolean isYandex(String h) {
-        return h != null && h.matches("(.+\\.)?(yandex\\.(ru|com|by|kz|uz|net)|ya\\.ru)");
     }
 
     // если в accept есть расширения (.json), не ограничиваем по MIME — иначе файл может не выбраться
@@ -221,6 +329,15 @@ public class MainActivity extends Activity {
         fileCallback = null;
     }
 
+    private void onHostMessage(WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame,
+            JavaScriptReplyProxy replyProxy) {
+        if (!isMainFrame || !trustedPage) return;
+        if (sourceOrigin != null && !BridgeAuth.trustedOrigin(sourceOrigin)) return;
+        if (sourceOrigin == null && (web == null || !lunaPage(web.getUrl()))) return;
+        if (message == null || !"session".equals(message.getData())) return;
+        replyProxy.postMessage(pillSession);
+    }
+
     private void openExternal(Uri u) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, u));
@@ -247,7 +364,7 @@ public class MainActivity extends Activity {
             backgrounded = false;
             String url = web.getUrl();
             // Never interrupt the Yandex OAuth login flow.
-            if (url != null && HOST.equals(Uri.parse(url).getHost())) {
+            if (url != null && lunaPage(url)) {
                 web.reload();
             }
         }
@@ -267,14 +384,14 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
-        public boolean hasPillActions() { return true; }
+        public boolean hasPillActions(String cap) { return allowBridge(cap); }
 
         @JavascriptInterface
-        public boolean validPillSession(String value) { return pillSession.equals(value); }
+        public boolean validPillSession(String cap, String value) { return allowBridge(cap) && pillSession.equals(value); }
 
         @JavascriptInterface
-        public String pillStorage(String session, String operation, String data) {
-            if (pillSession.equals(session)) {
+        public String pillStorage(String cap, String session, String operation, String data) {
+            if (allowBridge(cap) && pillSession.equals(session)) {
                 try {
                     return Notifier.exchange(MainActivity.this, operation, new org.json.JSONObject(data)).toString();
                 } catch (org.json.JSONException | IllegalStateException e) {
@@ -285,7 +402,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void shareFile(String name, String mime, String base64, String title) {
+        public void shareFile(String cap, String name, String mime, String base64, String title) {
+            if (!allowBridge(cap)) return;
             try {
                 File dir = new File(getCacheDir(), "share");
                 dir.mkdirs();
@@ -310,13 +428,15 @@ public class MainActivity extends Activity {
 
         // расписание уведомлений: JSON-массив [{id, at (мс), title, text}] на ближайшие дни, считает страница
         @JavascriptInterface
-        public void setSchedule(String json) {
+        public void setSchedule(String cap, String json) {
+            if (!allowBridge(cap)) return;
             Notifier.save(MainActivity.this, json);
         }
 
         // номер сборки: по нему приложение понимает, что вышла новая версия apk
         @JavascriptInterface
-        public int versionCode() {
+        public int versionCode(String cap) {
+            if (!allowBridge(cap)) return 0;
             try {
                 android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return (int) (Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
@@ -327,22 +447,37 @@ public class MainActivity extends Activity {
 
         // Android 13+ спрашивает разрешение на уведомления; true, если оно уже есть
         @JavascriptInterface
-        public boolean askNotifications() {
-            if (Build.VERSION.SDK_INT < 33) return true;
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
-            runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 42));
+        public boolean askNotifications(String cap) {
+            if (!allowBridge(cap)) return false;
+            if (Notifier.notificationsAllowed(MainActivity.this)) return true;
+            if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 42));
+                return false;
+            }
+            runOnUiThread(() -> {
+                Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
+            });
             return false;
         }
 
         @JavascriptInterface
-        public boolean notificationsAllowed() {
-            if (Build.VERSION.SDK_INT < 33) return true;
-            return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        public boolean notificationsAllowed(String cap) {
+            return allowBridge(cap) && Notifier.notificationsAllowed(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean exactAlarmsAllowed(String cap) {
+            return allowBridge(cap) && Notifier.exactAlarmsAllowed(MainActivity.this);
         }
 
         // цвет статус-бара и навигации под тему приложения (приходит со страницы, например #140a2c)
         @JavascriptInterface
-        public void setBars(String hex) {
+        public void setBars(String cap, String hex) {
+            if (!allowBridge(cap)) return;
             try {
                 final int c = Color.parseColor(hex.trim());
                 runOnUiThread(() -> {
@@ -355,7 +490,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void shareText(String text) {
+        public void shareText(String cap, String text) {
+            if (!allowBridge(cap)) return;
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, text);
