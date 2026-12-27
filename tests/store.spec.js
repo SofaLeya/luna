@@ -1,5 +1,6 @@
 // Сохранность данных: синтетика, без реальных медицинских записей.
 const { test, expect } = require('@playwright/test');
+const { finishPill } = require('./luna-setup');
 
 const NOW = new Date('2026-11-20T12:00:00Z');
 
@@ -10,8 +11,7 @@ test.beforeEach(async ({ page }) => {
 
 async function setup(page) {
   await page.goto('/index.html');
-  await page.fill('#pd', '7');
-  await page.click('#go');
+  await finishPill(page, { day: 7 });
   await expect(page.locator('.hero')).toBeVisible();
 }
 const ev = (page, js) => page.evaluate(js);
@@ -62,12 +62,12 @@ test('повреждённый профиль в карантине, Начат�
   await page.evaluate(() => localStorage.setItem('luna-v1', '{broken-synth'));
   await page.reload();
   await expect(page.locator('#store-recovery')).toBeVisible();
-  await expect(page.locator('#go')).toHaveCount(0);
+  await expect(page.locator('#setup-start')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBe('{broken-synth');
   expect(await page.evaluate(() => localStorage.getItem('luna-v1-quarantine'))).toBe('{broken-synth');
   await page.click('#rq-new');
   await page.click('#cy');
-  await expect(page.locator('#go')).toBeVisible();
+  await expect(page.locator('#setup-start')).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBe('{broken-synth');
 });
 
@@ -130,7 +130,7 @@ test('стирание устройства не чистит Диск; стир
   await page.locator('.set-card[data-sec="security"] > summary').click();
   await page.click('#rs-local');
   await page.click('#cy');
-  await expect(page.locator('#go')).toBeVisible();
+  await expect(page.locator('#setup-start')).toBeVisible();
   expect(await ev(page, `storeHold()`)).toBeTruthy();
   expect(await ev(page, `S.days['2026-11-10']`)).toBeFalsy();
 
@@ -178,7 +178,7 @@ test('два устройства: визиты склеиваются чере�
   }
   const mk = async () => { const c = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: 'block', timezoneId: 'Europe/Moscow' }); await c.clock.setFixedTime(NOW); await c.route('**/*', fake); return c; };
   const ca = await mk(), cb = await mk();
-  const A = await ca.newPage(); await A.goto('/index.html'); await A.fill('#pd', '3'); await A.click('#go');
+  const A = await ca.newPage(); await A.goto('/index.html'); await finishPill(A, { day: 3 });
   await A.evaluate(`YD.cid='x';ydSet({tok:'t'});ydSync()`);
   await expect.poll(() => disk.file !== null).toBeTruthy();
   const B = await cb.newPage(); await B.goto('/index.html');
@@ -289,7 +289,7 @@ test('P1.2: одинаковые legacy ID на двух загрузках и �
 test('P1.2: tombstone не даёт воскреснуть записи при delete-vs-edit, без base и повторном sync', async ({ browser }) => {
   const { disk, fake } = fakeDisk();
   const ca = await mockYandex(browser, fake), cb = await mockYandex(browser, fake);
-  const A = await ca.newPage(); await A.goto('/index.html'); await A.fill('#pd', '3'); await A.click('#go');
+  const A = await ca.newPage(); await A.goto('/index.html'); await finishPill(A, { day: 3 });
   await A.evaluate(`S.visits=[{id:'vx',date:'2026-11-01',type:'УЗИ',note:'A'}];save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
   await expect.poll(() => disk.file !== null).toBeTruthy();
   const B = await cb.newPage(); await B.goto('/index.html');
@@ -437,11 +437,13 @@ test('P1.4: отсутствие bridge читает LS; ошибка clear на
   }, raw);
   await p2.goto('/index.html');
   await expect(p2.locator('.hero')).toBeVisible();
+  await p2.evaluate(() => localStorage.setItem('luna-draft', JSON.stringify({ v: 2, drafts: { 'day:2026-11-10': { kind: 'day', id: '2026-11-10', dd: { note: 'keep-draft' } } } })));
   const wipe = await p2.evaluate(() => storeWipeLocal());
   expect(wipe.ok).toBeFalsy();
   expect(await p2.evaluate(() => S.days['2026-11-10'].note)).toBe('keep');
   expect(await p2.evaluate(() => localStorage.getItem('luna-v1'))).toContain('keep');
   expect(await p2.evaluate(() => localStorage.getItem('mock-native'))).toContain('keep');
+  expect(await p2.evaluate(() => localStorage.getItem('luna-draft') || '')).toContain('keep-draft');
   await p2.close();
 });
 
@@ -480,7 +482,7 @@ test('P1 mixed shell: старый SW + old index/new app без store.js не �
   mode = 'mixed';
   await page.reload();
   await expect(page.locator('#store-shell')).toBeVisible();
-  await expect(page.locator('#go')).toHaveCount(0);
+  await expect(page.locator('#setup-start')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('luna-v1')).days['2026-11-10'].note)).toBe('keep-shell');
   await page.evaluate(() => { try { save(); } catch (e) {} });
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('luna-v1')).days['2026-11-10'].note)).toBe('keep-shell');

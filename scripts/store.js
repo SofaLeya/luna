@@ -513,6 +513,7 @@ function storeCapturePrev() {
     native: native.state,
     nativeErr: native.error,
     q: storeRead(STORE_Q),
+    draft: storeRead('luna-draft'),
   };
 }
 function storeWritesBlocked() { return !!(STORE_BROKEN && STORE_BROKEN.lock); }
@@ -538,6 +539,7 @@ function storeRestoreStorage(prev) {
   if (prevHold) storeHoldSet(true); else storeHoldSet(false);
   if (prev.ls != null) storeWrite(KEY, prev.ls); else storeRemove(KEY);
   if (prevQ != null) storeWrite(STORE_Q, prevQ); else storeRemove(STORE_Q);
+  if (prev.draft != null) storeWrite('luna-draft', prev.draft); else storeRemove('luna-draft');
   let nativeOk = true;
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try {
@@ -563,7 +565,8 @@ function storeRestoreStorage(prev) {
   const lsOk = prev.ls != null ? storeRead(KEY) === prev.ls : storeRead(KEY) == null;
   const holdOk = storeHold() === !!prevHold;
   const qOk = (prevQ == null && storeRead(STORE_Q) == null) || storeRead(STORE_Q) === prevQ;
-  if (!nativeOk || !lsOk || !holdOk || !qOk) {
+  const draftOk = (prev.draft == null && storeRead('luna-draft') == null) || storeRead('luna-draft') === prev.draft;
+  if (!nativeOk || !lsOk || !holdOk || !qOk || !draftOk) {
     STORE_BROKEN = {
       raw: prev.native || prev.ls || '',
       src: 'rollback',
@@ -588,6 +591,7 @@ async function storeApplyBackup(data) {
     if (!rolled) return { ok: false, err: 'Не удалось сохранить и откатить данные. Запись заблокирована. Восстановите снимок перед заменой.' };
     return { ok: false, err: 'Не удалось сохранить восстановленные данные. Прежний профиль, карантин и пауза оставлены.' };
   }
+  try { localStorage.removeItem('luna-draft'); } catch (e) {}
   if (typeof saveIndSet === 'function') saveIndSet('saved');
   return { ok: true };
 }
@@ -605,7 +609,6 @@ async function storeWipeLocal() {
     storeRestoreStorage(prev);
     return { ok: false, err: 'Не удалось очистить локальное хранилище. Профиль оставлен.' };
   }
-  try { localStorage.removeItem('luna-yd-oauth'); localStorage.removeItem('luna-yd-pending'); } catch (e) {}
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
     catch (e) {
@@ -622,6 +625,7 @@ async function storeWipeLocal() {
       return { ok: false, err: 'Не удалось проверить очистку Android. Профиль оставлен.' };
     }
   }
+  try { localStorage.removeItem('luna-yd-oauth'); localStorage.removeItem('luna-yd-pending'); localStorage.removeItem('luna-draft'); } catch (e) {}
   S = typeof def === 'function' ? def() : {};
   STORE_BROKEN = null;
   if (typeof nativeSchedule === 'function') try { nativeSchedule(); } catch (e) {}

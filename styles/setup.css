@@ -1,0 +1,4 @@
+.setup-choice { width:100%; margin-top:8px; min-height:46px; }
+.setup-actions { position:sticky; bottom:0; display:flex; gap:8px; margin-top:16px; padding:8px 0 calc(8px + env(safe-area-inset-bottom)); background:linear-gradient(180deg,transparent,#291c40 28%); }
+.setup-actions .btn { flex:1; min-height:46px; }
+.setup-actions .btn:disabled { opacity:.45; }

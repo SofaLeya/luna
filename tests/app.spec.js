@@ -2,6 +2,7 @@
 // Все тесты идут на "20 ноября 2026, 15:00 по Москве", чтобы прогнозы не зависели от реальной даты.
 const { test, expect } = require('@playwright/test');
 const path = require('path');
+const { finishPill, finishNatural } = require('./luna-setup');
 
 const NOW = new Date('2026-11-20T12:00:00Z'); // 15:00 МСК
 
@@ -16,9 +17,7 @@ async function setup(page, { day = 1, prev = true } = {}) {
   const errs = [];
   page.on('pageerror', e => errs.push(String(e)));
   await page.goto('/index.html');
-  await page.fill('#pd', String(day));
-  if (!prev) await page.uncheck('#prev');
-  await page.click('#go');
+  await finishPill(page, { day, prev });
   await expect(page.locator('.hero')).toBeVisible();
   return errs;
 }
@@ -168,6 +167,7 @@ test('перенос из "Мой календарь"', async ({ page }) => {
   await setup(page);
   await openSettingsSection(page, 'sync');
   await page.setInputFiles('#pcf', path.join(__dirname, 'fixtures', 'sample.pc'));
+  await page.click('#cy');
   await expect(page.locator('.toast')).toContainText('Перенесено: 5 месячных, 1 заметка');
   expect(await ev(page, `S.days['2026-09-24'].w`)).toBe(60);
   await page.click('[data-tab=stats]');
@@ -179,8 +179,8 @@ test('копия данных текстом: выгрузка и загрузк
   await ev(page, `S.days['2026-11-10']={flow:3,sym:[],note:'проверка'};save()`);
   const copy = await ev(page, 'JSON.stringify(S)');
   await ev(page, `localStorage.clear()`); await page.reload();
-  await expect(page.locator('#go')).toBeVisible();
-  await page.click('#go');
+  await expect(page.locator('#setup-start')).toBeVisible();
+  await finishPill(page, { day: 1, prev: false });
   await openSettingsSection(page, 'sync');
   await page.click('.set-nested > summary');
   await page.fill('#imt', copy);
@@ -213,10 +213,7 @@ test('ярлык с иконки "Выпила" отмечает таблетк�
 
 test('режим без таблеток: своя длина цикла', async ({ page }) => {
   await page.goto('/index.html');
-  await page.click('[data-m=natural]');
-  await page.click('.step[data-id=len] [data-d="1"]'); // 29
-  await page.fill('#ls', '2026-11-01');
-  await page.click('#go');
+  await finishNatural(page, { last: '2026-11-01', mark: true, len: 29 });
   await expect(page.locator('.hero .hb')).toHaveText('через 10 дней');
 });
 
@@ -298,7 +295,7 @@ test('синхронизация: второе устройство получа
   }
   const mk = async () => { const c = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: 'block', timezoneId: 'Europe/Moscow' }); await c.clock.setFixedTime(NOW); await c.route('**/*', fake); return c; };
   const ca = await mk(), cb = await mk();
-  const A = await ca.newPage(); await A.goto('/index.html'); await A.fill('#pd', '3'); await A.click('#go');
+  const A = await ca.newPage(); await A.goto('/index.html'); await finishPill(A, { day: 3 });
   await A.evaluate(`YD.cid='x';ydSet({tok:'t'});ydSync()`);
   await expect.poll(() => disk.file !== null).toBeTruthy();
   const B = await cb.newPage(); await B.goto('/index.html');

@@ -226,9 +226,7 @@ function blisterBlock(pi, t) {
 function blisterMarkRetrospective(k) {
   if (k > today()) { toast('Будущие дни отмечать нельзя'); return false; }
   if (S.taken[k]) return false;
-  const d = parse(k);
-  d.setHours(12, 0, 0, 0);
-  S.taken[k] = { at: d.toISOString() };
+  S.taken[k] = { at: null };
   return true;
 }
 
@@ -251,8 +249,12 @@ function bindBlister(root) {
       btn.classList.add('blister-pop');
       if (k === today()) markPill(k);
       else {
-        blisterMarkRetrospective(k);
-        save();
+        if (typeof commitS === 'function') {
+          if (!commitS(() => blisterMarkRetrospective(k))) return;
+        } else {
+          blisterMarkRetrospective(k);
+          save();
+        }
         setTimeout(() => render(), 260);
         toast('Отмечено за ' + fmt(k), () => { delete S.taken[k]; save(); render(); });
       }
@@ -478,8 +480,7 @@ function openBlisterHistoryStep(aligned, draftTaken, medical, { fromPhoto = fals
           if (draftTaken[k].__remove) delete draftTaken[k].__remove;
           else draftTaken[k] = { ...S.taken[k], __remove: true };
         } else if (!draftTaken[k]) {
-          const d = parse(k); d.setHours(12, 0, 0, 0);
-          draftTaken[k] = { at: d.toISOString(), __new: true };
+          draftTaken[k] = { at: null, __new: true };
         }
         draw(sh);
       };
@@ -496,8 +497,7 @@ function openBlisterHistoryStep(aligned, draftTaken, medical, { fromPhoto = fals
         const k = blisterCellDate(pi, i);
         if (k > t) continue;
         if (!draftTaken[k]) {
-          const d = parse(k); d.setHours(12, 0, 0, 0);
-          draftTaken[k] = { at: d.toISOString(), __new: true };
+          draftTaken[k] = { at: null, __new: true };
         } else if (draftTaken[k].__remove) delete draftTaken[k].__remove;
       }
       draw(sh);
@@ -513,30 +513,28 @@ function openBlisterHistoryStep(aligned, draftTaken, medical, { fromPhoto = fals
       }
       // Подтверждённые подсказки с фото (__suggest) и ручные (__new) → в S.taken.
       // Уже существующие отметки не перезаписываем (сохраняем время).
-      Object.keys(draftTaken).forEach(k => {
-        const d = draftTaken[k];
-        if (!d) return;
-        if (k > today()) return;
-        if (d.__remove) {
-          if (S.taken[k]) delete S.taken[k];
-          return;
-        }
-        if (S.taken[k]) return;
-        if (d.__suggest || d.__new || d.at) {
-          if (!d.at) {
-            const x = parse(k); x.setHours(12, 0, 0, 0);
-            d.at = x.toISOString();
+      const apply = () => {
+        Object.keys(draftTaken).forEach(k => {
+          const d = draftTaken[k];
+          if (!d) return;
+          if (k > today()) return;
+          if (d.__remove) {
+            if (S.taken[k]) delete S.taken[k];
+            return;
           }
-          S.taken[k] = { at: d.at };
-        }
-      });
-      const arch = blisterArchiveCurrent(aligned.source || 'create');
-      aligned.archive = arch;
-      S.blister = aligned;
-      // Защита: схема/пачка не должны были измениться.
-      const m = JSON.parse(medical);
-      Object.assign(P(), { active: m.active, inactive: m.inactive, type: m.type, preset: m.preset, packs: m.packs, skip: m.skip, time: m.time });
-      save();
+          if (S.taken[k]) return;
+          if (d.__suggest || d.__new || d.at===null || d.at) {
+            S.taken[k] = { at: d.at || null };
+          }
+        });
+        const arch = blisterArchiveCurrent(aligned.source || 'create');
+        aligned.archive = arch;
+        S.blister = aligned;
+        const m = JSON.parse(medical);
+        Object.assign(P(), { active: m.active, inactive: m.inactive, type: m.type, preset: m.preset, packs: m.packs, skip: m.skip, time: m.time });
+      };
+      if (typeof commitS === 'function') { if (!commitS(apply)) return; }
+      else { apply(); save(); }
       sh.closest('.sheet-bg')?.querySelector('.sheet-close')?.click();
       render();
       toast('Блистер сохранён');

@@ -1,5 +1,6 @@
 // Настройки: accordion, автосохранение, запас пачек, защита календаря.
 const { test, expect } = require('@playwright/test');
+const { finishPill } = require('./luna-setup');
 
 const NOW = new Date('2026-11-20T12:00:00Z');
 
@@ -10,8 +11,7 @@ test.beforeEach(async ({ page }) => {
 
 async function setup(page, { day = 3 } = {}) {
   await page.goto('/index.html');
-  await page.fill('#pd', String(day));
-  await page.click('#go');
+  await finishPill(page, { day });
   await expect(page.locator('.hero')).toBeVisible();
 }
 const ev = (page, js) => page.evaluate(js);

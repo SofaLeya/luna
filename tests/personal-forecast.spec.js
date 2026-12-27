@@ -1,10 +1,11 @@
 const { test, expect } = require('@playwright/test');
+const { finishPill } = require('./luna-setup');
 
 test.beforeEach(async ({ page }) => {
   await page.route(u => !/^(localhost|127\.0\.0\.1)$/.test(u.hostname), r => r.abort());
   await page.clock.setFixedTime(new Date('2026-11-20T12:00:00Z'));
   await page.goto('/index.html');
-  await page.click('#go');
+  await finishPill(page, { day: 1, prev: false });
   await expect(page.locator('.hero')).toBeVisible();
 });
 
@@ -129,13 +130,13 @@ for(const width of [320,390])test('real My Calendar import uses history with cur
     localStorage.setItem('luna-apkchk',String(Date.now()));
   });
   await page.reload();
-  await page.fill('#pd','25');
-  await page.click('#go');
+  await finishPill(page, { day: 25 });
   await expect(page.locator('.hero .hs')).toContainText('14 декабря');
   const before=await page.evaluate(()=>JSON.stringify({pill:S.pill,taken:S.taken}));
   await page.click('#set');
   await page.locator('.set-card[data-sec="sync"] > summary').click();
   await page.setInputFiles('#pcf',{name:'history.pc',mimeType:'application/octet-stream',buffer:pcFixture});
+  await page.click('#cy');
   await expect(page.locator('.toast')).toContainText('Перенесено: 4');
   await expect(page.locator('.hero .hb')).toHaveText('завтра');
   await expect(page.locator('.hero .hs')).toContainText('17 декабря');

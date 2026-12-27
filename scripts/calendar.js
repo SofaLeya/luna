@@ -21,9 +21,10 @@ function calendarPill(k, now) {
   const taken = S.taken[k];
   if (!pack.active && P().type==='break') return {icon:'—',kind:'rest',label:'Перерыв в приёме'};
   if (!pack.active) return {icon:taken?'◉':'○',kind:'placebo',label:taken?'Плацебо принято':'Плацебо'};
+  if (k>now) return {icon:'·',kind:'plan',label:'По плану'};
   if (taken) return lateH(k)>=12
     ? {icon:'!',kind:'miss',label:'Таблетка принята с опозданием'}
-    : {icon:'✓',kind:'ok',label:'Таблетка принята'};
+    : {icon:'✓',kind:'ok',label:takenAt(taken)?'Таблетка принята':'Таблетка принята, время неизвестно'};
   return k<now&&!(S.since&&k<S.since) ? {icon:'×',kind:'miss',label:'Таблетка не отмечена'} : null;
 }
 
@@ -39,7 +40,7 @@ function calendarDetail(focus, now, startsList, cycle, active) {
   const pill = calendarPill(focus,now);
   const plans = (S.plans||[]).filter(plan=>focus>=plan.from&&focus<=plan.to);
   const status = [
-    day.flow ? `Кровотечение: ${FLOW[day.flow]||'отмечено'}` : predicted ? 'Прогноз месячных' : '',
+    day.flow ? ((S.autoPeriodDays||{})[focus] ? 'Месячные, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : predicted ? 'Прогноз месячных' : '',
     fertile && !day.flow ? 'Прогноз фертильных дней · не для контрацепции' : '', pill?.label,
     day.mood && `Настроение: ${esc(day.mood)}`,
     day.sym?.length && `Симптомы: ${esc(day.sym.join(', '))}`,
