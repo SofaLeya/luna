@@ -18,10 +18,11 @@ function pillRequest(operation, payload) {
   if (!reply || reply.error) throw new Error('Android storage unavailable');
   return reply;
 }
+function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},gone:{visits:{},plans:{}},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
+function storeShellMissing(){return typeof storeLoadState!=='function'}
+function load(){return storeShellMissing()?def():storeLoadState()}
+function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),gone:Object.assign({visits:{},plans:{}},o.gone||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let S=load();
-function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
-function load(){const snapshot=pillBridge ? pillRequest('load').state : null;try{const r=snapshot || localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}}catch(e){}return def()}
-function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let saveInd={st:'saved',msg:''};
 function saveIndPaint(){
   const el=document.getElementById('saveind');if(!el)return;
@@ -32,9 +33,23 @@ function saveIndPaint(){
 }
 function saveIndSet(st,msg){saveInd={st,msg:msg||''};saveIndPaint()}
 function saveLocal(){
+  if(storeShellMissing()){
+    saveIndSet('err','Приложение загружено не полностью');
+    return false;
+  }
+  if(typeof storeBroken==='function'&&storeBroken()){
+    saveIndSet('err','Профиль в карантине');
+    return false;
+  }
   try{
     nativeSchedule();
-    localStorage.setItem(KEY,JSON.stringify(S));
+    const raw=JSON.stringify(S);
+    localStorage.setItem(KEY,raw);
+    if(localStorage.getItem(KEY)!==raw)throw new Error('verify');
+    if(pillBridge){const back=pillRequest('load').state;if(back!==raw)throw new Error('android-verify')}
+    if(typeof storeSnapDaily==='function'&&!storeSnapDaily()){
+      toast('Данные записаны, но ежедневный снимок не сохранился');
+    }
     return true;
   }catch(e){
     toast('Не получилось сохранить в браузере - сделай копию в настройках');
@@ -490,7 +505,7 @@ function openVisit(){
   <label class="f" for="vn">Заметка</label><textarea id="vn" placeholder="что сказали, назначения, результаты"></textarea>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
     let tp=VTYPES[0];sh.querySelectorAll('[data-vt]').forEach(b=>b.onclick=()=>{tp=b.dataset.vt;sh.querySelectorAll('[data-vt]').forEach(x=>x.classList.toggle('on',x===b))});
-    sh.querySelector('#ok').onclick=()=>{const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}S.visits=S.visits||[];S.visits.push({date:d,type:tp,note:sh.querySelector('#vn').value.trim()});save();close();toast('Добавлено')};
+    sh.querySelector('#ok').onclick=()=>{const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()});save();close();toast('Добавлено')};
   });
 }
 
@@ -537,7 +552,7 @@ function openPlan(){
   <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label class="f" for="plf">Начало</label><input id="plf" type="date" value="${t}"></div><div style="flex:1"><label class="f" for="plt">Конец</label><input id="plt" type="date" value="${add(t,6)}"></div></div>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
     sh.querySelector('#ok').onclick=()=>{let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
-      S.plans=S.plans||[];S.plans.push({name:sh.querySelector('#pln').value.trim(),from:f,to});save();close();toast('Добавлено')};
+      S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to});save();close();toast('Добавлено')};
   });
 }
 function spark(v){const mn=Math.min(...v),mx=Math.max(...v),r=mx-mn||1,W=300,H=50;const pts=v.map((x,i)=>`${(i/(v.length-1)*W).toFixed(1)},${(H-4-(x-mn)/r*(H-8)).toFixed(1)}`).join(' ');return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:50px;margin-top:10px"><polyline points="${pts}" fill="none" stroke="#ff6fa8" stroke-width="2.5" stroke-linejoin="round"/></svg>`}
@@ -627,10 +642,9 @@ function bindView(){
   document.querySelectorAll('[data-brk]').forEach(b=>b.onclick=()=>{S.brk=S.brk||{};S.brk[b.dataset.brk]=true;save();render();toast('Хорошо, перерыв как обычно')});
   document.querySelectorAll('[data-dism]').forEach(b=>b.onclick=()=>{S.dism=S.dism||{};S.dism[b.dataset.dism]=1;save();render()});
   document.querySelectorAll('[data-vadd]').forEach(b=>b.onclick=openVisit);
-  document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{S.visits.splice(+b.dataset.vdel,1);save();render()}));
+  document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{const i=+b.dataset.vdel;storeForget('visits',S.visits[i]);S.visits.splice(i,1);save();render()}));
   document.querySelectorAll('[data-plan-add]').forEach(b=>b.onclick=()=>openPlan());
-  document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{S.plans.splice(+b.dataset.planDel,1);save();render()}));
-
+  document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{const i=+b.dataset.planDel;storeForget('plans',S.plans[i]);S.plans.splice(i,1);save();render()}));
   const np=$('#newpack');if(np)np.onclick=()=>startPack(today());
   const search=$('#nsearch');
   if(search){
@@ -952,12 +966,20 @@ function openSettings(){
     ${setCard('feel','care','Самочувствие',feelHint(),`<div class="chips" id="syl"></div><div class="row set-add-sym"><input id="sya" aria-label="Название симптома" placeholder="Например, спина"><button class="btn small" id="syb">Добавить</button></div>`)}
     ${setCard('sync','cloud','Синхронизация и копии',syncHint(),`<div id="ydbox">${ydBox()}</div>
       <h4>Копия данных</h4>
+      <div class="dim sm">Скачайте файл и храните его у себя. В копии есть дневник — не отправляйте её в чаты.</div>
       <div class="row"><button class="btn small" id="ex">Скачать копию</button><button class="btn small" id="exc">Скопировать копию</button><button class="btn small" id="im">Загрузить копию</button><input type="file" id="imf" accept=".json,application/json,text/plain" class="hide"></div>
       <details class="set-nested"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
+      <h4>Локальные снимки</h4>
+      <div class="dim sm">Снимки хранятся только на этом устройстве и не зависят от Яндекс Диска.</div>
+      <div class="row" style="margin-top:6px"><button class="btn small" id="snap-pre">Снимок перед заменой</button><button class="btn small" id="snap-day">Ежедневный снимок</button></div>
+      <div class="row" style="margin-top:6px">${storeUpdateSnapshotButtons()}</div>
       <h4>Перенос из «Мой календарь»</h4>
       <div class="dim sm">Там: Настройки → Резервная копия → сохранить на телефон. То, что уже есть в Луне, не сотрётся.</div>
       <div class="row" style="margin-top:6px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>`)}
-    ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div><button class="btn small danger" id="rs" style="margin-top:12px">Стереть всё</button>`)}
+    ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div>
+      <button class="btn small danger" id="rs-local" style="margin-top:12px">Стереть историю на устройстве</button>
+      <button class="btn small danger" id="rs-disk" style="margin-top:8px">Стереть данные на Яндекс Диске</button>
+      <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот.</div>`)}
     ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Данные хранятся на устройстве. Медицинских выводов приложение не делает.</p>'}`)}
   </div>`;
   sheet(html,(sh,close)=>{
@@ -1104,11 +1126,26 @@ function openSettings(){
     sh.querySelector('#open-appearance').onclick=()=>openDesign('appearance',sh);
     sh.querySelector('#pcb').onclick=()=>sh.querySelector('#pcf').click();
     sh.querySelector('#pcf').onchange=e=>importPC(e.target.files[0],close);
-    sh.querySelector('#exc').onclick=()=>{const t=JSON.stringify(S);try{navigator.clipboard.writeText(t).then(()=>toast('Копия в буфере - вставь её себе в Избранное в телеграме'),()=>toast('Не получилось скопировать'))}catch(e){toast('Не получилось скопировать')}};
+    sh.querySelector('#exc').onclick=()=>confirmChange('Скопировать копию?','В буфере будет полный дневник. Не вставляйте его в мессенджеры и общие чаты.',()=>{
+      const t=JSON.stringify(S);try{navigator.clipboard.writeText(t).then(()=>toast('Копия в буфере. Храните её только у себя'),()=>toast('Не получилось скопировать'))}catch(e){toast('Не получилось скопировать')}
+    });
     sh.querySelector('#im').onclick=()=>sh.querySelector('#imf').click();
     sh.querySelector('#imf').onchange=e=>importData(e.target.files[0],close);
     sh.querySelector('#imtb').onclick=()=>loadText(sh.querySelector('#imt').value,close);
-    let rsArm=false;sh.querySelector('#rs').onclick=e=>{if(!rsArm){rsArm=true;e.target.textContent='Точно стереть всё? Нажми ещё раз';setTimeout(()=>{rsArm=false;e.target.textContent='Стереть всё'},4000);return}S=def();persist();close()};
+    const snapRestore=kind=>{
+      const snap=storeSnapGet(kind);if(!snap||!snap.raw){toast('Снимка пока нет');return}
+      const chk=storeParseText(snap.raw,{source:'local'});if(!chk.ok){toast(chk.err);return}
+      confirmChange('Восстановить снимок?',storePreview(chk.data),async()=>{const r=await storeApplyBackup(chk.data);if(!r.ok){toast(r.err);render();return}close();render();toast('Снимок восстановлен')});
+    };
+    sh.querySelector('#snap-pre').onclick=()=>snapRestore('pre');
+    sh.querySelector('#snap-day').onclick=()=>snapRestore('daily');
+    sh.querySelectorAll('[data-update-snap]').forEach(b=>b.onclick=()=>snapRestore('update:'+b.dataset.updateSnap));
+    sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',async()=>{
+      const r=await storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Диск не тронут.');
+    });
+    sh.querySelector('#rs-disk').onclick=()=>confirmChange('Стереть данные на Яндекс Диске?','Будут удалены luna.json и дневные копии в папке приложения. Данные на этом устройстве останутся.',async()=>{
+      const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
+    });
     refreshHints();
   });
 }
@@ -1136,6 +1173,7 @@ function bindSetup(){
   let mode='pill';const c=S.cyc;bindSteppers($('#app'),c,U);const yi=$('#ydin');if(yi)yi.onclick=ydLogin;
   document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));$('#sp').classList.toggle('hide',mode!=='pill');$('#sn').classList.toggle('hide',mode==='pill');document.querySelectorAll('[data-for]').forEach(x=>x.classList.toggle('hide',x.dataset.for!==mode))});
   $('#go').onclick=()=>{
+    if(storeShellMissing())return;
     S.mode=mode;c.auto=$('#cauto').checked;
     if(mode==='pill'){const p=P();p.name=$('#pn').value.trim()||'КОК';const x=PRESETS.find(z=>z.id===$('#ps').value);Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=$('#pt').value||'21:00';
       const day=Math.min(L(),Math.max(1,+$('#pd').value||1));p.packs=[add(today(),-(day-1))];if($('#prev').checked)for(let i=1;i<day;i++){const k=add(today(),-i);if(packInfo(k).active||P().type==='placebo')S.taken[k]={at:schedAt(k).toISOString()}}}
@@ -1170,6 +1208,8 @@ function doseTarget(k, pi=packInfo(k)) {
 }
 function nativeSchedule(){
   if(!APP)return;
+  if(typeof storeShellMissing==='function'&&storeShellMissing())return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
   const eligible={};
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{}),out=[],t=today(),now=Date.now();
   const estimate=S.mode==='pill'?pillBleedEstimate():null;
@@ -1286,23 +1326,28 @@ function ydSet(p){const m=ydGet();for(const k in p){if(p[k]===undefined)delete m
 function ydOn(){return !!(YD.cid&&ydGet().tok)}
 function ydBase(){try{const t=localStorage.getItem(YD.bkey);return t?JSON.parse(t):undefined}catch(e){return undefined}}
 function ydBaseSet(d){try{localStorage.setItem(YD.bkey,JSON.stringify(d))}catch(e){}}
-(function(){const h=location.hash||'';if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0)return;
+(function(){if(typeof STORE_BROKEN!=='undefined'&&STORE_BROKEN?.update)return;const h=location.hash||'';if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0)return;
   const q=new URLSearchParams(h.slice(1));try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
   if(q.get('access_token')){ydSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000,mod:undefined,sent:undefined});YD.justIn=true}
   else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'')})();
 function ydLogin(){location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes'}
 function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey)}catch(e){}YD.st='';render()}
-function ydReq(method,url){return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok}}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
+function ydReq(method,url){const ac=YD.ac;return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok},signal:ac&&ac.signal}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
 function ydOk(r){if(!r.ok)throw{code:r.status};return r}
 function ydMeta(){return ydReq('GET',YD.api+'?fields=modified&path='+encodeURIComponent(YD.file)).then(r=>r.status===404?null:ydOk(r).json())}
-function ydDownload(){return ydReq('GET',YD.api+'/download?path='+encodeURIComponent(YD.file)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{credentials:'omit',referrerPolicy:'no-referrer'})).then(r=>ydOk(r).text()).then(t=>{try{return JSON.parse(t)}catch(e){throw{code:'bad'}}})}
-function ydUpload(path,text){return ydReq('GET',YD.api+'/upload?overwrite=true&path='+encodeURIComponent(path)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{method:'PUT',body:new Blob([text],{type:'application/json'})})).then(ydOk)}
-async function ydDaily(day){
+function ydDownload(){const ac=YD.ac;return ydReq('GET',YD.api+'/download?path='+encodeURIComponent(YD.file)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{credentials:'omit',referrerPolicy:'no-referrer',signal:ac&&ac.signal})).then(r=>ydOk(r).text()).then(t=>{try{return JSON.parse(t)}catch(e){throw{code:'bad'}}})}
+function ydUpload(path,text){const ac=YD.ac;return ydReq('GET',YD.api+'/upload?overwrite=true&path='+encodeURIComponent(path)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{method:'PUT',body:new Blob([text],{type:'application/json'}),signal:ac&&ac.signal})).then(ydOk)}
+async function ydDaily(day,gen){
+  const alive=()=>typeof storeSyncAlive!=='function'||storeSyncAlive(gen);
+  if(!alive())return;
   await ydReq('PUT',YD.api+'?path='+encodeURIComponent(YD.dir)).then(r=>{if(r.status!==409)ydOk(r)});
+  if(!alive())return;
   await ydReq('POST',YD.api+'/copy?overwrite=true&from='+encodeURIComponent(YD.file)+'&path='+encodeURIComponent(YD.dir+'/luna-'+day+'.json')).then(ydOk);
+  if(!alive())return;
   const r=await ydReq('GET',YD.api+'?limit=200&sort=name&fields=_embedded.items.name,_embedded.items.path&path='+encodeURIComponent(YD.dir)).then(r=>ydOk(r).json());
+  if(!alive())return;
   const it=((r._embedded&&r._embedded.items)||[]).filter(x=>/^luna-\d{4}-\d\d-\d\d\.json$/.test(x.name));
-  for(let i=0;i<it.length-14;i++){try{await ydReq('DELETE',YD.api+'?permanently=true&path='+encodeURIComponent(it[i].path))}catch(e){}}
+  for(let i=0;i<it.length-14;i++){if(!alive())return;try{await ydReq('DELETE',YD.api+'?permanently=true&path='+encodeURIComponent(it[i].path))}catch(e){}}
 }
 /* склейка: b - что было в Диске при прошлой синхронизации, l - этот телефон, r - Диск сейчас */
 const m3eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -1311,40 +1356,79 @@ const m3prims=a=>Array.isArray(a)&&a.every(x=>x===null||typeof x!=='object');
 function merge3(b,l,r){
   if(m3eq(l,r))return l;if(m3eq(b,l))return r;if(m3eq(b,r))return l;
   if(l===undefined)return r;if(r===undefined)return l;
-  if(m3obj(l)&&m3obj(r)){const bo=m3obj(b)?b:{},o={};for(const k of new Set([...Object.keys(r),...Object.keys(l)])){const v=merge3(bo[k],l[k],r[k]);if(v!==undefined)o[k]=v}return o}
+  if(m3obj(l)&&m3obj(r)){const bo=m3obj(b)?b:{},o={};for(const k of new Set([...Object.keys(r),...Object.keys(l)])){const v=k==='gone'&&typeof storeMergeGone==='function'?storeMergeGone(bo[k],l[k],r[k]):merge3(bo[k],l[k],r[k]);if(v!==undefined)o[k]=v}return o}
   if(m3prims(l)&&m3prims(r)){const bs=m3prims(b)?b.map(String):[],ls=l.map(String),rs=r.map(String),res=[],had={};
     for(const x of [...l,...r]){const k=String(x);if(had[k])continue;had[k]=1;if(bs.includes(k)&&(!ls.includes(k)||!rs.includes(k)))continue;res.push(x)}return res}
+  if(Array.isArray(l)&&Array.isArray(r)&&typeof storeMergeList==='function')return storeMergeList(b,l,r);
   return l;
 }
 async function ydPush(){
+  if(storeShellMissing())return;
+  if(typeof storeHold==='function'&&storeHold())return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
+  const gen=typeof storeGen==='function'?storeGen():0;
+  if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
   const chg=ydGet().chg||0;
   await ydUpload(YD.file,JSON.stringify({v:1,app:'luna',savedAt:Date.now(),data:S}));
-  const meta=await ydMeta();ydSet({mod:meta&&meta.modified,sent:chg});ydBaseSet(S);
-  const day=today();if(ydGet().daily!==day){try{await ydDaily(day);ydSet({daily:day})}catch(e){}}
+  if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+  const meta=await ydMeta();if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+  ydSet({mod:meta&&meta.modified,sent:chg});ydBaseSet(S);
+  const day=today();if(ydGet().daily!==day){try{await ydDaily(day,gen);if(typeof storeSyncAlive==='function'&&storeSyncAlive(gen))ydSet({daily:day})}catch(e){}}
 }
 async function ydSync(loud){
-  if(!ydOn())return;if(YD.busy){YD.again=true;return}
-  YD.busy=true;YD.st='wait';ydBadge();
-  try{
-    const m=ydGet(),meta=await ydMeta();
-    if(meta&&meta.modified!==m.mod){
-      const r=await ydDownload();if(!r||!r.data||!r.data.pill||!r.data.days)throw{code:'bad'};
-      const mine=JSON.parse(JSON.stringify(S));
-      const pending=(m.chg||0)>(m.sent||0);
-      const staleCloud=pending&&(r.savedAt||0)<(m.chg||0);
-      let merged=!S.setup?r.data:merge3(m.mod?ydBase():undefined,mine,r.data);
-      // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
-      if(S.setup&&staleCloud){
-        for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact','blister'])merged[k]=mine[k];
+  if(storeShellMissing())return;
+  if(!ydOn())return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
+  if(typeof storeHold==='function'&&storeHold()){
+    if(loud)toast('Синхронизация на паузе: сначала подтвердите восстановление с Диска или сотрите Диск');
+    return;
+  }
+  if(YD.busy){YD.again=true;return}
+  const gen=typeof storeGen==='function'?storeGen():0;
+  const op=(YD.op=(YD.op||0)+1);
+  YD.ac=typeof AbortController==='function'?new AbortController():null;
+  YD.busy=true;YD.busyOp=op;YD.st='wait';ydBadge();
+  const run=(async()=>{
+    try{
+      const m=ydGet(),meta=await ydMeta();
+      if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+      if(meta&&meta.modified!==m.mod){
+        const r=await ydDownload();const chk=r&&storeInspect(r.data||r,{source:'import'});if(!chk||!chk.ok)throw{code:'bad'};
+        if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+        const base=m.mod?storeNormProfile(ydBase()||{}):undefined;
+        const mine=storeNormProfile(JSON.parse(JSON.stringify(S)),base);
+        const remote=storeNormProfile(chk.data,base||mine);
+        const pending=(m.chg||0)>(m.sent||0);
+        const staleCloud=pending&&(r.savedAt||0)<(m.chg||0);
+        let merged=!S.setup?remote:merge3(base,mine,remote);
+        merged=storeApplyGone(storeNormProfile(merged,base||mine));
+        if(typeof storeGoneConflict==='function'&&storeGoneConflict(merged,mine,base)){
+          if(loud)toast('Конфликт удаления: запись с другого устройства не восстановлена автоматически');
+          merged=typeof storeResolveGoneConflict==='function'?storeResolveGoneConflict(merged,mine,base):merged;
+        }
+        // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
+        if(S.setup&&staleCloud){
+          for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact','blister'])merged[k]=mine[k];
+        }
+        if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+        if(!m3eq(merged,mine)){S=fixS(merged);storeApplyGone(S);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
+        ydSet({mod:meta.modified});
+        if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+        if(!m3eq(merged,remote))await ydPush();
+        else ydBaseSet(merged);
+      }else if(!meta||(m.chg||0)>(m.sent||0))await ydPush();
+      if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+      ydSet({last:Date.now()});YD.st='ok';YD.msg='';if(loud)toast('Синхронизировано ✓');
+    }catch(e){if(typeof storeHold==='function'&&storeHold()){YD.st='';YD.msg=''}else{YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):(e&&e.name==='AbortError'?'синхронизация остановлена':'нет связи с Яндексом');if(loud)toast('Не получилось: '+YD.msg);if(document.getElementById('saveind'))saveIndSet('err',YD.msg||'Ошибка синхронизации')}}
+    finally{
+      if(YD.busyOp===op){
+        YD.busy=false;YD.inflight=null;ydBadge();
+        if(YD.again&&!(typeof storeHold==='function'&&storeHold())&&!storeShellMissing()){YD.again=false;ydSync()}
       }
-      if(!m3eq(merged,mine)){S=fixS(merged);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
-      ydSet({mod:meta.modified});
-      if(!m3eq(merged,r.data))await ydPush();
-      else ydBaseSet(merged);
-    }else if(!meta||(m.chg||0)>(m.sent||0))await ydPush();
-    ydSet({last:Date.now()});YD.st='ok';YD.msg='';if(loud)toast('Синхронизировано ✓');
-  }catch(e){YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):'нет связи с Яндексом';if(loud)toast('Не получилось: '+YD.msg);if(document.getElementById('saveind'))saveIndSet('err',YD.msg||'Ошибка синхронизации')}
-  YD.busy=false;ydBadge();if(YD.again){YD.again=false;ydSync()}
+    }
+  })();
+  YD.inflight=run;
+  return run;
 }
 function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';const c=YD.st==='err'?'var(--bad)':YD.st==='wait'?'var(--warn)':'var(--ok)';return `<span style="color:${c}">☁︎</span>`}
 function ydWhen(){const l=ydGet().last;if(!l)return 'ещё не было';const d=new Date(l);return (key(d)===today()?'сегодня':fmt(key(d)))+' в '+d.toTimeString().slice(0,5)}
@@ -1354,7 +1438,10 @@ function ydBox(){
   return `<div class="sm">Яндекс Диск подключён ${ydIcon()}<br><span class="mut">последняя синхронизация: ${ydWhen()}</span>${YD.st==='err'?`<br><span style="color:var(--bad)">${esc(YD.msg)}</span>`:''}</div><div class="row" style="margin-top:8px"><button class="btn small" id="ydnow">Синхронизировать сейчас</button><button class="btn small" id="ydout">Отключить</button></div>`;
 }
 function bindYdBox(sh){const a=sh.querySelector('#ydin'),b=sh.querySelector('#ydnow'),c=sh.querySelector('#ydout');
-  if(a)a.onclick=ydLogin;if(b)b.onclick=()=>ydSync(true);if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались.')})}
+  if(a)a.onclick=ydLogin;if(b)b.onclick=()=>{
+    if(storeHold()){confirmChange('Снять паузу синхронизации?','История на Диске может снова появиться на этом устройстве.',()=>{storeHoldSet(false);ydSync(true)});return}
+    ydSync(true);
+  };if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались.')})}
 function ydBadge(){const b=document.getElementById('ydb');if(b)b.innerHTML=ydIcon();const bx=document.getElementById('ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(bx.closest('.sheet'))}}
 
 /* ---------- код-пароль: хранится только на этом устройстве (хэш) ---------- */
@@ -1448,9 +1535,16 @@ async function importPC(file,close){
 /* ---------- копии и сводка ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportData(){download('luna-'+today()+'.json',JSON.stringify(S,null,1),'application/json');toast('Копия скачана')}
-function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);
-  P().packIds=Object.fromEntries(P().packs.map(start=>[start,newPackId()]));
-  save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
+function loadText(txt,close){
+  const chk=storeParseText(txt,{source:'import'});
+  if(!chk.ok){toast(chk.err||'Это не похоже на копию Луны');return}
+  confirmChange('Восстановить копию?',storePreview(chk.data),async()=>{
+    const r=await storeApplyBackup(chk.data);
+    if(!r.ok){toast(r.err);render();return}
+    P().packIds=Object.fromEntries((P().packs||[]).map(start=>[start,(P().packIds||{})[start]||newPackId()]));
+    save();if(close)close();render();toast('Копия загружена');
+  });
+}
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
 function doctorSummary(){
   const from=add(today(),-183);const eps=episodes().filter(e=>e.end>=from);
@@ -1504,46 +1598,129 @@ const ACT=(()=>{const a=new URLSearchParams(location.search).get('a');if(a){try{
 function runAct(){if(!ACT||!S.setup)return;const t=today();
   if(ACT==='pill'){const pi=packInfo(t);if(!pi){toast('Пачка не начата');return}if(!pi.active&&P().type==='break'){toast('Сегодня перерыв, таблетку не пьём');return}if(S.taken[t]){toast('Сегодня уже отмечено ✓');return}S.taken[t]={at:new Date().toISOString()};save();render();toast('Отмечено: выпила 💊')}
   if(ACT==='start')periodCalendarMode('start')}
-if(pillBridge)nativeSchedule();
+if(typeof render==='function'){const lunaRender=render;render=function(){if(storeShellMissing()){const app=document.getElementById('app');const nav=document.querySelector('nav.tabs');if(nav)nav.classList.add('hide');if(app){app.dataset.screen='shell';app.innerHTML='<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-shell"><h2 style="margin:0 0 8px">Нужно перезагрузить Луну</h2><p class="mut" style="margin:0 0 10px">Часть файлов приложения не загрузилась. Данные на устройстве не изменены.</p><button class="btn" id="store-reload">Перезагрузить</button></div>';const b=document.getElementById('store-reload');if(b)b.onclick=()=>location.reload()}return}return lunaRender()}}
+if(!storeShellMissing()&&pillBridge)nativeSchedule();
 render();
 if(YD.justIn){YD.justIn=false;toast('Яндекс Диск подключён');}
-ydSync();setInterval(()=>ydSync(),5*60000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{nativeSchedule();if(pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();ydSync()}});
-lockNow();if(!pinHash())runAct();nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}
-// Same visible update prompt as Schitalochka; no user data is deleted.
+if(!storeShellMissing()){ydSync();setInterval(()=>ydSync(),5*60000)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{if(!storeShellMissing())nativeSchedule();if(!storeShellMissing()&&!storeBroken()&&pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();if(!storeShellMissing())ydSync()}});
+if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash())runAct();nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
+if(!storeShellMissing()&&!storeBroken()&&saveInd.st!=='err')storeUpdateBootFinish();
+window.lunaBeforeUpdate=async({build,phase})=>{
+  window.lunaUpdateGuardMessage='';
+  if(!['before-activate','before-reload'].includes(phase)||storeShellMissing()||storeBroken())return false;
+  if(document.querySelector('.sheet-bg,.lock')||YD.busy||YD.inflight||YD.again||saveInd.st==='err'){
+    window.lunaUpdateGuardMessage='Сначала заверши запись или синхронизацию.';
+    return false;
+  }
+  try{
+    const authoritative=storeRawProfile({strict:true});
+    // A diary open in memory is not a first-time empty installation.
+    if(S.setup && authoritative.raw==null){
+      window.lunaUpdateGuardMessage='Не удалось прочитать сохранённый профиль. Старая версия остаётся.';
+      return false;
+    }
+    if(storeSnapUpdate(build,authoritative))return true;
+  }catch{}
+  window.lunaUpdateGuardMessage='Не удалось сохранить копию. Старая версия остаётся.';
+  return false;
+};
+// Update discovery uses the running HTML's build, never a remembered version flag.
+function lunaWorkerMessage(worker,type,build,timeout=4000){
+  return new Promise(resolve=>{
+    if(!worker){resolve('retry');return}
+    const channel=new MessageChannel();
+    const timer=setTimeout(()=>{channel.port1.close();resolve('retry')},timeout);
+    channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.status||'retry')};
+    try{worker.postMessage({type,build},[channel.port2])}catch{clearTimeout(timer);channel.port1.close();resolve('retry')}
+  });
+}
+async function lunaFindWorker(reg,build){
+  const deadline=performance.now()+25000;
+  while(performance.now()<deadline){
+    const waiting=reg.waiting;
+    if(waiting&&await lunaWorkerMessage(waiting,'CHECK',build)==='verified')return {worker:waiting,waiting:true};
+    const active=reg.active;
+    if(active&&await lunaWorkerMessage(active,'CHECK',build)==='verified')return {worker:active,waiting:false};
+    if(!reg.installing&&!reg.waiting&&active&&performance.now()+8000>deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  throw Error('shell unavailable');
+}
+async function lunaUpdateNow(remote,bar){
+  const button=bar.querySelector('button'),label=bar.querySelector('span');
+  if(button.disabled)return;
+  button.disabled=true;button.textContent='Готовим версию…';
+  let onController;
+  try {
+    if(!navigator.serviceWorker)throw Error('no worker');
+    const latest=await fetch('version.txt?t='+Date.now(),{cache:'no-store'});
+    if(!latest.ok)throw Error('version unavailable');
+    remote=(await latest.text()).trim();
+    if(!/^[0-9a-f]{40}$/.test(remote)||remote===document.querySelector('meta[name="luna-build"]')?.content)throw Error('version unavailable');
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg)throw Error('no registration');
+    await reg.update();
+    const target=await lunaFindWorker(reg,remote);
+    // Integration contract (#23): the host provides an async hook that saves a
+    // fresh local snapshot, guards dirty editors/busy sync (and checks again
+    // before resolving true). Missing/false/throw is deliberately fail-closed.
+    // No automatic page reload, state save or backup invocation from polling.
+    if(typeof window.lunaBeforeUpdate!=='function'){
+      label.textContent='Версия готова. Проверка сохранения данных ещё недоступна.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    if(await window.lunaBeforeUpdate({build:remote,phase:'before-activate'})!==true){
+      label.textContent=window.lunaUpdateGuardMessage||'Сначала заверши запись или синхронизацию.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    if(target.waiting){
+      const changed=new Promise(resolve=>{
+        onController=()=>resolve(true);
+        navigator.serviceWorker.addEventListener('controllerchange',onController,{once:true});
+        setTimeout(()=>resolve(false),15000);
+      });
+      const result=await lunaWorkerMessage(target.worker,'ACTIVATE',remote,15000);
+      if(result==='close-tabs'){
+        label.textContent='Версия готова. Закрой все вкладки Луны и открой её снова.';
+        button.textContent='Повторить';button.disabled=false;return;
+      }
+      if(result!=='verified'||!await changed)throw Error('activation incomplete');
+    }
+    // A corrupted waiting cache may have become active but not usable. Ask
+    // again after controllerchange; never assume that activation proves launch.
+    if(await lunaWorkerMessage(navigator.serviceWorker.controller,'CHECK',remote,15000)!=='verified')throw Error('version unavailable');
+    // The verified worker may have changed controllers while the hook was
+    // pending. Recheck editor/sync/snapshot immediately before touching the page.
+    if(await window.lunaBeforeUpdate({build:remote,phase:'before-reload'})!==true){
+      label.textContent=window.lunaUpdateGuardMessage||'Сначала заверши запись или синхронизацию.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    location.reload();
+  } catch {
+    label.textContent='Не удалось подготовить обновление. Старая версия остаётся.';
+    button.textContent='Повторить';button.disabled=false;
+  } finally {
+    if(onController)navigator.serviceWorker.removeEventListener('controllerchange',onController);
+  }
+}
 async function lunaCheckUpdates(){
   const current=document.querySelector('meta[name="luna-build"]')?.content;
-  if(current==='development'||document.getElementById('luna-update-bar')||!navigator.onLine)return;
+  if(current==='development'||storeShellMissing()||storeBroken()||!navigator.onLine)return;
   try{
     const res=await fetch('version.txt?t='+Date.now(),{cache:'no-store'});
     if(!res.ok)return;
     const remote=(await res.text()).trim();
-    if(!/^[0-9a-f]{7,40}$/.test(remote))return;
-    if(current===remote || localStorage.getItem('luna-ui-version')===remote)return;
+    if(!/^[0-9a-f]{40}$/.test(remote)||current===remote)return;
+    const existing=document.getElementById('luna-update-bar');
+    if(existing)return;
     const bar=document.createElement('div');
     bar.id='luna-update-bar';
     bar.style.cssText='position:fixed;bottom:76px;left:12px;right:12px;max-width:500px;margin:auto;z-index:9999;background:#38233a;color:#fff;border:1px solid #ff6fa8;border-radius:14px;padding:12px 14px;box-shadow:0 6px 28px #0008;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px';
-    bar.innerHTML='✨ Есть обновление <button type="button" style="background:#ff6fa8;color:#1d121d;border-radius:10px;padding:9px 14px;font-weight:700">Обновить</button>';
-    bar.querySelector('button').onclick=async()=>{
-      bar.querySelector('button').disabled=true;
-      bar.querySelector('button').textContent='Обновляю…';
-      try{
-        if('serviceWorker' in navigator){
-          const reg=await navigator.serviceWorker.getRegistration();
-          if(reg)await reg.update();
-        }
-        if('caches' in window){
-          const keys=await caches.keys();
-          await Promise.all(keys.filter(k=>k.startsWith('luna-')).map(k=>caches.delete(k)));
-        }
-        localStorage.setItem('luna-ui-version',remote);
-        const u=new URL(location.href);
-        u.searchParams.set('luna_refresh',remote.slice(0,12));
-        location.replace(u.href);
-      }catch(e){bar.querySelector('button').disabled=false;bar.querySelector('button').textContent='Повторить'}
-    };
+    bar.innerHTML='<span role="status">✨ Есть обновление</span> <button type="button" style="background:#ff6fa8;color:#1d121d;border-radius:10px;padding:9px 14px;font-weight:700">Обновить</button>';
+    bar.querySelector('button').onclick=()=>lunaUpdateNow(remote,bar);
     document.body.appendChild(bar);
-  }catch(e){}
+  }catch{}
 }
 setTimeout(lunaCheckUpdates,4000);
 setInterval(lunaCheckUpdates,20*60*1000);

@@ -185,6 +185,7 @@ test('копия данных текстом: выгрузка и загрузк
   await page.click('.set-nested > summary');
   await page.fill('#imt', copy);
   await page.click('#imtb');
+  await page.click('#cy');
   expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('проверка');
 });
 

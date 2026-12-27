@@ -90,6 +90,16 @@ function render() {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  if (typeof storeLoadState!=='function') {
+    app.innerHTML = '<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-shell"><h2 style="margin:0 0 8px">Нужно перезагрузить Луну</h2><p class="mut" style="margin:0 0 10px">Часть файлов приложения не загрузилась. Данные на устройстве не изменены.</p><button class="btn" id="store-reload">Перезагрузить</button></div>';
+    const reload=document.getElementById('store-reload'); if(reload) reload.onclick=()=>location.reload();
+    return;
+  }
+  if (typeof storeBroken==='function' && storeBroken()) {
+    app.innerHTML = storeRecoveryView();
+    storeBindRecovery();
+    return;
+  }
   if (!S.setup) {
     app.innerHTML = setupView();
     bindSetup();
