@@ -1510,40 +1510,102 @@ if(YD.justIn){YD.justIn=false;toast('Яндекс Диск подключён');
 ydSync();setInterval(()=>ydSync(),5*60000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{nativeSchedule();if(pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();ydSync()}});
 lockNow();if(!pinHash())runAct();nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}
-// Same visible update prompt as Schitalochka; no user data is deleted.
+// Update discovery uses the running HTML's build, never a remembered version flag.
+function lunaWorkerMessage(worker,type,build,timeout=4000){
+  return new Promise(resolve=>{
+    if(!worker){resolve('retry');return}
+    const channel=new MessageChannel();
+    const timer=setTimeout(()=>{channel.port1.close();resolve('retry')},timeout);
+    channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.status||'retry')};
+    try{worker.postMessage({type,build},[channel.port2])}catch{clearTimeout(timer);channel.port1.close();resolve('retry')}
+  });
+}
+async function lunaFindWorker(reg,build){
+  const deadline=performance.now()+25000;
+  while(performance.now()<deadline){
+    const waiting=reg.waiting;
+    if(waiting&&await lunaWorkerMessage(waiting,'CHECK',build)==='verified')return {worker:waiting,waiting:true};
+    const active=reg.active;
+    if(active&&await lunaWorkerMessage(active,'CHECK',build)==='verified')return {worker:active,waiting:false};
+    if(!reg.installing&&!reg.waiting&&active&&performance.now()+8000>deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  throw Error('shell unavailable');
+}
+async function lunaUpdateNow(remote,bar){
+  const button=bar.querySelector('button'),label=bar.querySelector('span');
+  if(button.disabled)return;
+  button.disabled=true;button.textContent='Готовим версию…';
+  let onController;
+  try {
+    if(!navigator.serviceWorker)throw Error('no worker');
+    const latest=await fetch('version.txt?t='+Date.now(),{cache:'no-store'});
+    if(!latest.ok)throw Error('version unavailable');
+    remote=(await latest.text()).trim();
+    if(!/^[0-9a-f]{40}$/.test(remote)||remote===document.querySelector('meta[name="luna-build"]')?.content)throw Error('version unavailable');
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg)throw Error('no registration');
+    await reg.update();
+    const target=await lunaFindWorker(reg,remote);
+    // Integration contract (#23): the host provides an async hook that saves a
+    // fresh local snapshot, guards dirty editors/busy sync (and checks again
+    // before resolving true). Missing/false/throw is deliberately fail-closed.
+    // No automatic page reload, state save or backup invocation from polling.
+    if(typeof window.lunaBeforeUpdate!=='function'){
+      label.textContent='Версия готова. Проверка сохранения данных ещё недоступна.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    if(await window.lunaBeforeUpdate({build:remote,phase:'before-activate'})!==true){
+      label.textContent='Сначала заверши запись или синхронизацию.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    if(target.waiting){
+      const changed=new Promise(resolve=>{
+        onController=()=>resolve(true);
+        navigator.serviceWorker.addEventListener('controllerchange',onController,{once:true});
+        setTimeout(()=>resolve(false),15000);
+      });
+      const result=await lunaWorkerMessage(target.worker,'ACTIVATE',remote,15000);
+      if(result==='close-tabs'){
+        label.textContent='Версия готова. Закрой все вкладки Луны и открой её снова.';
+        button.textContent='Повторить';button.disabled=false;return;
+      }
+      if(result!=='verified'||!await changed)throw Error('activation incomplete');
+    }
+    // A corrupted waiting cache may have become active but not usable. Ask
+    // again after controllerchange; never assume that activation proves launch.
+    if(await lunaWorkerMessage(navigator.serviceWorker.controller,'CHECK',remote,15000)!=='verified')throw Error('version unavailable');
+    // The verified worker may have changed controllers while the hook was
+    // pending. Recheck editor/sync/snapshot immediately before touching the page.
+    if(await window.lunaBeforeUpdate({build:remote,phase:'before-reload'})!==true){
+      label.textContent='Сначала заверши запись или синхронизацию.';
+      button.textContent='Повторить';button.disabled=false;return;
+    }
+    location.reload();
+  } catch {
+    label.textContent='Не удалось подготовить обновление. Старая версия остаётся.';
+    button.textContent='Повторить';button.disabled=false;
+  } finally {
+    if(onController)navigator.serviceWorker.removeEventListener('controllerchange',onController);
+  }
+}
 async function lunaCheckUpdates(){
   const current=document.querySelector('meta[name="luna-build"]')?.content;
-  if(current==='development'||document.getElementById('luna-update-bar')||!navigator.onLine)return;
+  if(current==='development'||!navigator.onLine)return;
   try{
     const res=await fetch('version.txt?t='+Date.now(),{cache:'no-store'});
     if(!res.ok)return;
     const remote=(await res.text()).trim();
-    if(!/^[0-9a-f]{7,40}$/.test(remote))return;
-    if(current===remote || localStorage.getItem('luna-ui-version')===remote)return;
+    if(!/^[0-9a-f]{40}$/.test(remote)||current===remote)return;
+    const existing=document.getElementById('luna-update-bar');
+    if(existing)return;
     const bar=document.createElement('div');
     bar.id='luna-update-bar';
     bar.style.cssText='position:fixed;bottom:76px;left:12px;right:12px;max-width:500px;margin:auto;z-index:9999;background:#38233a;color:#fff;border:1px solid #ff6fa8;border-radius:14px;padding:12px 14px;box-shadow:0 6px 28px #0008;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px';
-    bar.innerHTML='✨ Есть обновление <button type="button" style="background:#ff6fa8;color:#1d121d;border-radius:10px;padding:9px 14px;font-weight:700">Обновить</button>';
-    bar.querySelector('button').onclick=async()=>{
-      bar.querySelector('button').disabled=true;
-      bar.querySelector('button').textContent='Обновляю…';
-      try{
-        if('serviceWorker' in navigator){
-          const reg=await navigator.serviceWorker.getRegistration();
-          if(reg)await reg.update();
-        }
-        if('caches' in window){
-          const keys=await caches.keys();
-          await Promise.all(keys.filter(k=>k.startsWith('luna-')).map(k=>caches.delete(k)));
-        }
-        localStorage.setItem('luna-ui-version',remote);
-        const u=new URL(location.href);
-        u.searchParams.set('luna_refresh',remote.slice(0,12));
-        location.replace(u.href);
-      }catch(e){bar.querySelector('button').disabled=false;bar.querySelector('button').textContent='Повторить'}
-    };
+    bar.innerHTML='<span role="status">✨ Есть обновление</span> <button type="button" style="background:#ff6fa8;color:#1d121d;border-radius:10px;padding:9px 14px;font-weight:700">Обновить</button>';
+    bar.querySelector('button').onclick=()=>lunaUpdateNow(remote,bar);
     document.body.appendChild(bar);
-  }catch(e){}
+  }catch{}
 }
 setTimeout(lunaCheckUpdates,4000);
 setInterval(lunaCheckUpdates,20*60*1000);
