@@ -1,4 +1,5 @@
 const {test, expect} = require('@playwright/test');
+const { finishPill } = require('./luna-setup');
 const {mkdtemp,cp,mkdir,readFile,writeFile,readdir,rm} = require('node:fs/promises');
 const {tmpdir} = require('node:os');
 const {join,resolve,extname} = require('node:path');
@@ -50,7 +51,7 @@ const buildOf=page=>page.locator('meta[name=luna-build]').getAttribute('content'
 const checkpoint=page=>page.evaluate(()=>localStorage.getItem('luna-v1'));
 async function open(page) {
   await page.goto(origin);
-  await page.locator('#go').click();
+  await finishPill(page, { day: 1, prev: false });
   await page.locator('.dashboard').waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
   await page.reload();
@@ -237,7 +238,8 @@ test('real pre-update hook snapshots actual bytes without Disk, reuses unchanged
   await page.locator('#quick-entry').click();
   await page.locator('#nt').fill('unsaved draft');
   expect(await page.evaluate(async build=>window.lunaBeforeUpdate({build,phase:'before-activate'}),SHA.B)).toBe(false);
-  await page.locator('.sheet-close').click();
+  await page.locator('.sheet-close').first().click();
+  await page.locator('#draft-drop').click();
   let releaseSync;const syncGate=new Promise(resolve=>{releaseSync=resolve});
   await page.route('https://cloud-api.yandex.net/**',async route=>{await syncGate;await route.abort()});
   await page.evaluate(()=>{ydSet({tok:'synthetic-token',exp:Date.now()+60000});ydSync()});
@@ -294,7 +296,7 @@ test('quota blocks explicit update and automatic new-build startup; retry preser
   const next=await context.newPage();await next.goto(origin);
   await expect(next.locator('#store-update-recovery')).toBeVisible();
   expect(await buildOf(next)).toBe(SHA.B);
-  expect(await next.locator('#go')).toHaveCount(0);expect(await checkpoint(next)).toBe(before);
+  expect(await next.locator('#setup-start')).toHaveCount(0);expect(await checkpoint(next)).toBe(before);
   expect(await next.evaluate(()=>window.__fixtureBuild)).toBeUndefined();
   expect(await next.evaluate(()=>localStorage.getItem('luna-started-build'))).toBe(SHA.A);
   await next.evaluate(()=>localStorage.setItem('test-quota-released','1'));

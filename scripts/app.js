@@ -101,7 +101,13 @@ function packInfo(k){
   return null;
 }
 function schedAt(k){const[h,m]=P().time.split(':').map(Number);const d=parse(k);d.setHours(h,m,0,0);return d}
-function lateH(k){const t=S.taken[k];if(!t)return null;return (new Date(t.at)-schedAt(k))/36e5}
+function takenAt(t){return t&&typeof t.at==='string'&&t.at?t.at:null}
+function takenClock(t){const at=takenAt(t);return at?new Date(at).toTimeString().slice(0,5):''}
+function lateH(k){const t=S.taken[k],at=takenAt(t);if(!at)return null;return (new Date(at)-schedAt(k))/36e5}
+const DRAFT_KEY='luna-draft';
+function draftRead(){try{return JSON.parse(localStorage.getItem(DRAFT_KEY)||'null')}catch(e){return null}}
+function draftWrite(val){try{if(val)localStorage.setItem(DRAFT_KEY,JSON.stringify(val));else localStorage.removeItem(DRAFT_KEY)}catch(e){}}
+function draftClear(kind,id){const cur=draftRead();if(!cur)return;if(!kind||(cur.kind===kind&&(id==null||cur.id===id)))draftWrite(null)}
 // Learn only from recorded withdrawal episodes, one onset per real hormone-free interval.
 function withdrawalOwner(k){
   const pi=packInfo(k);
@@ -370,7 +376,7 @@ function pillToday(pi,t,breakChoice){
   if(rest) tip.push('Сегодня без таблетки');
   else{
     tip.push(`По плану в ${P().time}`);
-    if(taken) tip.push(`принято в ${new Date(taken.at).toTimeString().slice(0,5)}`);
+    if(taken) tip.push(takenClock(taken)?`принято в ${takenClock(taken)}`:'принято, время неизвестно');
   }
   return `<section class="card pill-card" aria-label="Таблетка сегодня">
     <div class="pill-today"><div class="pill-today-main">${icon('pill')} <strong>${esc(P().name)}</strong>
@@ -526,13 +532,35 @@ function visitsCard(){
   return h+`<button class="btn small full" data-vadd style="margin-top:10px">+ Добавить визит</button></div>`;
 }
 function openVisit(){
-  sheet(`<h2>Визит или анализ</h2><div class="chips" id="vt">${VTYPES.map((x,i)=>`<button class="chip ${i?'':'on'}" data-vt="${x}">${x}</button>`).join('')}</div>
-  <label class="f" for="vd">Дата визита</label><input id="vd" type="date" value="${today()}">
-  <label class="f" for="vn">Заметка</label><textarea id="vn" placeholder="что сказали, назначения, результаты"></textarea>
+  const draft=draftRead();
+  const start=draft&&draft.kind==='visit'?draft:{type:VTYPES[0],date:today(),note:''};
+  const baseline=JSON.stringify({type:VTYPES[0],date:today(),note:''});
+  const read=sh=>({type:sh.dataset.vt||start.type,date:sh.querySelector('#vd').value,note:sh.querySelector('#vn').value});
+  let persist=()=>{}, onHide=()=>{};
+  sheet(`<h2>Визит или анализ</h2><div class="chips" id="vt">${VTYPES.map(x=>`<button class="chip ${start.type===x?'on':''}" data-vt="${x}">${x}</button>`).join('')}</div>
+  <label class="f" for="vd">Дата визита</label><input id="vd" type="date" value="${esc(start.date||today())}">
+  <label class="f" for="vn">Заметка</label><textarea id="vn" placeholder="что сказали, назначения, результаты">${esc(start.note||'')}</textarea>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
-    let tp=VTYPES[0];sh.querySelectorAll('[data-vt]').forEach(b=>b.onclick=()=>{tp=b.dataset.vt;sh.querySelectorAll('[data-vt]').forEach(x=>x.classList.toggle('on',x===b))});
-    sh.querySelector('#ok').onclick=()=>{const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()});save();close();toast('Добавлено')};
-  });
+    let tp=start.type||VTYPES[0], saved=false;
+    sh.dataset.vt=tp;
+    persist=()=>draftWrite({kind:'visit',id:'new',...read(sh)});
+    sh.querySelectorAll('[data-vt]').forEach(b=>b.onclick=()=>{tp=b.dataset.vt;sh.dataset.vt=tp;sh.querySelectorAll('[data-vt]').forEach(x=>x.classList.toggle('on',x===b));persist()});
+    sh.querySelector('#vd').oninput=persist;sh.querySelector('#vn').oninput=persist;
+    onHide=()=>{if(document.hidden)persist()};
+    document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',persist);
+    sh.querySelector('#ok').onclick=()=>{
+      if(saved)return;
+      const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}
+      saved=true;S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()});
+      save();draftClear('visit','new');close(true);toast('Добавлено');
+    };
+  },{isDirty:()=>{
+    const sh=document.querySelector('.sheet-bg .sheet');
+    if(!sh||!sh.querySelector('#vn'))return false;
+    return JSON.stringify(read(sh))!==baseline;
+  },onDiscard:()=>draftClear('visit','new'),onClose:()=>{
+    document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',persist);
+  }});
 }
 
 function bleedOwner(k){
@@ -579,12 +607,32 @@ function plansCard(){
 }
 function openPlan(){
   const t=today();
-  sheet(`<h2>Новые важные даты</h2><label class="f" for="pln">Название события</label><input id="pln" placeholder="например: отпуск в Сочи">
-  <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label class="f" for="plf">Начало</label><input id="plf" type="date" value="${t}"></div><div style="flex:1"><label class="f" for="plt">Конец</label><input id="plt" type="date" value="${add(t,6)}"></div></div>
+  const draft=draftRead();
+  const start=draft&&draft.kind==='plan'?draft:{name:'',from:t,to:add(t,6)};
+  const baseline=JSON.stringify({name:'',from:t,to:add(t,6)});
+  const read=sh=>({name:sh.querySelector('#pln').value,from:sh.querySelector('#plf').value,to:sh.querySelector('#plt').value});
+  let persist=()=>{}, onHide=()=>{};
+  sheet(`<h2>Новые важные даты</h2><label class="f" for="pln">Название события</label><input id="pln" placeholder="например: отпуск в Сочи" value="${esc(start.name||'')}">
+  <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label class="f" for="plf">Начало</label><input id="plf" type="date" value="${esc(start.from||t)}"></div><div style="flex:1"><label class="f" for="plt">Конец</label><input id="plt" type="date" value="${esc(start.to||add(t,6))}"></div></div>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
-    sh.querySelector('#ok').onclick=()=>{let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
-      S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to});save();close();toast('Добавлено')};
-  });
+    let saved=false;
+    persist=()=>draftWrite({kind:'plan',id:'new',...read(sh)});
+    sh.querySelector('#pln').oninput=persist;sh.querySelector('#plf').oninput=persist;sh.querySelector('#plt').oninput=persist;
+    onHide=()=>{if(document.hidden)persist()};
+    document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',persist);
+    sh.querySelector('#ok').onclick=()=>{
+      if(saved)return;
+      let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
+      saved=true;S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to});
+      save();draftClear('plan','new');close(true);toast('Добавлено');
+    };
+  },{isDirty:()=>{
+    const sh=document.querySelector('.sheet-bg .sheet');
+    if(!sh||!sh.querySelector('#pln'))return false;
+    return JSON.stringify(read(sh))!==baseline;
+  },onDiscard:()=>draftClear('plan','new'),onClose:()=>{
+    document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',persist);
+  }});
 }
 function spark(v){const mn=Math.min(...v),mx=Math.max(...v),r=mx-mn||1,W=300,H=50;const pts=v.map((x,i)=>`${(i/(v.length-1)*W).toFixed(1)},${(H-4-(x-mn)/r*(H-8)).toFixed(1)}`).join(' ');return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:50px;margin-top:10px"><polyline points="${pts}" fill="none" stroke="#ff6fa8" stroke-width="2.5" stroke-linejoin="round"/></svg>`}
 
@@ -713,6 +761,7 @@ function clean(k){
   if(!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
 }
 function markPill(k){
+  if(k>today()){toast('Будущий приём можно только запланировать');return}
   if(S.taken[k]){toast('Уже отмечено сегодня');return}
   S.taken[k]={at:new Date().toISOString()};save();
   const lh=lateH(k);
@@ -734,7 +783,7 @@ function startPack(k){
 }
 
 /* ---------- окна ---------- */
-function sheet(html,onBind,{onClose,swipe=true}={}){
+function sheet(html,onBind,{onClose,swipe=true,isDirty,onDiscard}={}){
   const bg=document.createElement('div');bg.className='sheet-bg';
   const origin=document.activeElement;
   const originId=origin?.id;
@@ -743,17 +792,39 @@ function sheet(html,onBind,{onClose,swipe=true}={}){
   document.body.appendChild(bg);
   const sh=bg.firstChild, title=sh.querySelector('h1,h2');
   if(title){title.id||='sheet-title-'+document.querySelectorAll('.sheet-bg').length;sh.setAttribute('aria-labelledby',title.id)}
-  const close=()=>{
-    if(!bg.isConnected)return;
+  let closed=false, asking=false, pushed=false;
+  const finish=()=>{
+    if(!bg.isConnected||closed)return;
+    closed=true;
+    if(window.__lunaSheetGuard===requestClose)window.__lunaSheetGuard=null;
+    if(pushed){pushed=false;try{history.back()}catch(e){}}
     bg.remove();onClose?.();render();
     const focusTarget=origin?.isConnected?origin:originId&&document.getElementById(originId);
     focusTarget?.focus?.({preventScroll:true});
   };
-  sh.querySelector('.sheet-close').onclick=close;
-  bg.addEventListener('click',e=>{if(e.target===bg)close()});
+  const requestClose=()=>{
+    if(!bg.isConnected||closed||asking)return;
+    if(isDirty?.()){
+      asking=true;
+      sheet(`<h2>Запись не сохранена</h2><p class="mut sm" style="margin:0 0 14px">Можно продолжить ввод или закрыть без сохранения.</p>
+        <div class="row set-confirm"><button class="btn" id="draft-drop">Не сохранять</button><button class="btn main" id="draft-keep" style="width:auto;padding:11px 18px;font-size:15px">Продолжить запись</button></div>`,(box,done)=>{
+        box.querySelector('#draft-keep').onclick=()=>{asking=false;done()};
+        box.querySelector('#draft-drop').onclick=()=>{asking=false;onDiscard?.();done();finish()};
+      },{swipe:false,onClose:()=>{asking=false}});
+      return;
+    }
+    finish();
+  };
+  const close=force=>{if(force===true)finish();else requestClose()};
+  if(isDirty){
+    window.__lunaSheetGuard=requestClose;
+    try{history.pushState({lunaSheet:1},'');pushed=true}catch(e){}
+  }
+  sh.querySelector('.sheet-close').onclick=requestClose;
+  bg.addEventListener('click',e=>{if(e.target===bg)requestClose()});
   // Focus stays in the topmost window, including when a second window covers settings.
   sh.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();close();return}
+    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();requestClose();return}
     if(event.key!=='Tab')return;
     const items=[...sh.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, a[href]')]
       .filter(item=>item.getClientRects().length&&!item.hidden&&item.tabIndex!==-1);
@@ -768,7 +839,7 @@ function sheet(html,onBind,{onClose,swipe=true}={}){
   grab.addEventListener('touchstart',e=>{if(swipe)y0=e.touches[0].clientY},{passive:true});
   grab.addEventListener('touchmove',e=>{if(y0===null)return;dy=e.touches[0].clientY-y0;if(dy>0)sh.style.transform=`translateY(${dy}px)`},{passive:true});
   const reset=()=>{sh.style.transform='';y0=null;dy=0};
-  grab.addEventListener('touchend',()=>{if(dy>90)close();else reset()},{passive:true});
+  grab.addEventListener('touchend',()=>{if(dy>90)requestClose();else reset()},{passive:true});
   grab.addEventListener('touchcancel',reset,{passive:true});
   sh.focus({preventScroll:true});
   onBind?.(sh,close);
@@ -777,12 +848,15 @@ function sheet(html,onBind,{onClose,swipe=true}={}){
 
 function openDay(k){
   const previous=S.days[k]||{};
-  const dd=Object.assign({flow:0,sym:[],note:'',mood:'',pads:0,meds:[],w:0,temp:0,sx:false},previous);
+  const savedDraft=draftRead();
+  const draft=savedDraft&&savedDraft.kind==='day'&&savedDraft.id===k?savedDraft:null;
+  const dd=Object.assign({flow:0,sym:[],note:'',mood:'',pads:0,meds:[],w:0,temp:0,sx:false},previous,draft&&draft.dd||{});
   dd.sym=[...(dd.sym||[])];
   dd.meds=[...(dd.meds||[])];
   const pi=S.mode==='pill'?packInfo(k):null,cd=shownCycleDay(k);
   const rest=pi&&!pi.active&&P().type==='break';
-  let taken=S.taken[k], pillChanged=false;
+  const future=k>today();
+  let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged);
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
   const html=`<h2>Запись · ${fmt(k)} ${parse(k).getFullYear()}</h2>
   ${cd?`<p class="mut sm day-cycle">День цикла ${cd}</p>`:''}${pill}
@@ -790,6 +864,7 @@ function openDay(k){
   <h4>Настроение</h4><div class="chips">${MOOD.map(m=>`<button class="chip ${dd.mood===m?'on':''}" aria-pressed="${dd.mood===m}" data-mo="${m}">${m}</button>`).join('')}</div>
   <h4>Симптомы</h4><div class="chips" id="sy">${[...symList(),...dd.sym.filter(x=>!symList().includes(x))].map(s=>`<button class="chip ${dd.sym.includes(s)?'on':''}" aria-pressed="${dd.sym.includes(s)}" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
   <label class="f" for="nt">Заметка</label><textarea id="nt" placeholder="Что важно запомнить об этом дне?">${esc(dd.note||'')}</textarea>
+  ${future?'<p class="dim sm" id="day-plan">Будущий день: можно записать план, фактический приём сюда не ставится.</p>':''}
   ${disclosure('day-extra','Дополнительные сведения',`
   <h4>Средства гигиены за день</h4><div class="row"><div class="step" id="padst"><button type="button" data-pd="-1" aria-label="Убрать одно средство">−</button><b id="padv">${dd.pads||0}</b><span class="mut">шт.</span><button type="button" data-pd="1" aria-label="Добавить одно средство">+</button></div><span class="dim sm">прокладки, тампоны, смены чаши</span></div>
   <h4>Обезболивающее</h4><div id="medl"></div>
@@ -802,53 +877,71 @@ function openDay(k){
   ${S.mode==='pill'?`<button class="btn small day-new-pack" id="np">С этого дня начала новую пачку</button>`:''}
   `,{inline:true})}
   <div class="sheet-footer"><button class="btn main" id="ok">Сохранить запись</button></div>`;
+  const snap=()=>JSON.stringify({dd:{flow:dd.flow,sym:dd.sym,note:dd.note,mood:dd.mood,pads:dd.pads,meds:dd.meds,w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged});
+  const baseline=JSON.stringify({dd:{flow:previous.flow||0,sym:[...(previous.sym||[])],note:previous.note||'',mood:previous.mood||'',pads:previous.pads||0,meds:[...(previous.meds||[])],w:previous.w||0,temp:previous.temp||0,sx:!!previous.sx},taken:future?null:(S.taken[k]||null),pillChanged:false});
+  let persist=()=>{}, onHide=()=>{};
   sheet(html,(sh,close)=>{
     const field=selector=>sh.querySelector(selector);
+    persist=()=>{
+      dd.note=field('#nt')?.value??dd.note;
+      const weight=parseFloat(field('#wt')?.value), temp=parseFloat(field('#tp')?.value);
+      if(field('#wt'))dd.w=weight>0?Math.round(weight*10)/10:0;
+      if(field('#tp'))dd.temp=temp>0?temp:0;
+      if(field('#sx'))dd.sx=field('#sx').checked;
+      if(snap()!==baseline)draftWrite({kind:'day',id:k,dd:{flow:dd.flow,sym:[...dd.sym],note:dd.note,mood:dd.mood,pads:dd.pads,meds:[...dd.meds],w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged});
+    };
     const updatePressed=(button,active)=>{
       button.classList.toggle('on',active);button.setAttribute('aria-pressed',active);
     };
     const select=(selector,active)=>sh.querySelectorAll(selector).forEach(b=>updatePressed(b,active(b)));
-    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;select('[data-f]',x=>x===b)});
-    sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads});
+    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;select('[data-f]',x=>x===b);persist()});
+    sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads;persist()});
     const medList=field('#medl');
     const drawMeds=()=>{
       medList.innerHTML=dd.meds.map((m,i)=>`<div class="kv"><span>${esc(m.n)}</span><span class="v">${esc(m.t||'')} <button data-mdx="${i}" aria-label="Удалить ${esc(m.n)}">✕</button></span></div>`).join('');
-      medList.querySelectorAll('[data-mdx]').forEach(b=>b.onclick=()=>{dd.meds.splice(+b.dataset.mdx,1);drawMeds()});
+      medList.querySelectorAll('[data-mdx]').forEach(b=>b.onclick=()=>{dd.meds.splice(+b.dataset.mdx,1);drawMeds();persist()});
     };
     drawMeds();field('#mdt').value=k===today()?new Date().toTimeString().slice(0,5):'';
     field('#mda').onclick=()=>{
       const name=field('#mdn').value.trim();if(!name){field('#mdn').focus();return}
-      dd.meds.push({n:name,t:field('#mdt').value});field('#mdn').value='';drawMeds();
+      dd.meds.push({n:name,t:field('#mdt').value});field('#mdn').value='';drawMeds();persist();
     };
     sh.querySelectorAll('[data-mo]').forEach(b=>b.onclick=()=>{
-      dd.mood=dd.mood===b.dataset.mo?'':b.dataset.mo;select('[data-mo]',x=>x.dataset.mo===dd.mood);
+      dd.mood=dd.mood===b.dataset.mo?'':b.dataset.mo;select('[data-mo]',x=>x.dataset.mo===dd.mood);persist();
     });
     sh.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
       const symptom=b.dataset.s,index=dd.sym.indexOf(symptom);
       if(index<0)dd.sym.push(symptom);else dd.sym.splice(index,1);
-      updatePressed(b,index<0);
+      updatePressed(b,index<0);persist();
     });
+    field('#nt').oninput=persist;
+    field('#wt').oninput=persist;field('#tp').oninput=persist;field('#sx').onchange=persist;
     const drawPill=()=>{
       const container=field('#day-pill');
+      const clock=takenClock(taken);
       container.innerHTML=`<strong>${esc(P().name)}</strong><small>${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${pi.active?'Активная':rest?'Перерыв':'Плацебо'}</small>
-      ${rest?'':`<div class="row"><button class="btn small" id="pt" aria-pressed="${!!taken}">${taken?'✓ Снять отметку':'Выпила'}</button>
-      ${taken?`<label class="day-pill-time">Время приёма<input type="time" id="ptm" value="${new Date(taken.at).toTimeString().slice(0,5)}"></label>`:`<small>По плану в ${P().time}</small>`}</div>`}`;
+      ${future||rest?`<small>По плану в ${P().time}</small>`:`<div class="row"><button class="btn small" id="pt" aria-pressed="${!!taken}">${taken?'✓ Снять отметку':'Выпила'}</button>
+      ${taken?`<label class="day-pill-time">Время приёма<input type="time" id="ptm" value="${clock}"></label>`:`<small>По плану в ${P().time}</small>`}</div>`}`;
       const button=field('#pt');
       if(button)button.onclick=()=>{
-        taken=taken?undefined:{at:(k===today()?new Date():schedAt(k)).toISOString()};
-        pillChanged=true;drawPill();field('#pt').focus({preventScroll:true});
+        if(k>today()){toast('Будущий приём можно только запланировать');return}
+        taken=taken?undefined:{at:k===today()?new Date().toISOString():null};
+        pillChanged=true;drawPill();persist();field('#pt')?.focus({preventScroll:true});
       };
       const time=field('#ptm');
       if(time)time.onchange=()=>{
-        if(!time.value){time.value=new Date(taken.at).toTimeString().slice(0,5);return}
+        if(!time.value){taken={...taken,at:null};pillChanged=true;persist();return}
         const[h,m]=time.value.split(':').map(Number);
-        const old=new Date(taken.at), changed=parse(k);
+        const old=takenAt(taken)?new Date(taken.at):null, changed=parse(k);
         changed.setHours(h,m,0,0);
-        if(old.getDate()!==changed.getDate()&&old>changed&&h<12)changed.setDate(changed.getDate()+1);
-        taken={...taken,at:changed.toISOString()};pillChanged=true;
+        if(old&&old.getDate()!==changed.getDate()&&old>changed&&h<12)changed.setDate(changed.getDate()+1);
+        taken={...taken,at:changed.toISOString()};pillChanged=true;persist();
       };
     };
     if(pi)drawPill();
+    onHide=()=>{if(document.hidden)persist()};
+    document.addEventListener('visibilitychange',onHide);
+    window.addEventListener('pagehide',persist);
     const store=()=>{
       dd.note=field('#nt').value.trim();
       const weight=parseFloat(field('#wt').value), temp=parseFloat(field('#tp').value);
@@ -862,16 +955,25 @@ function openDay(k){
       }
       if(Object.keys(record).length){S.days[k]=record;clean(k)}
       if(pillChanged){
+        if(k>today()){toast('Будущий приём можно только запланировать');return}
         if(taken)S.taken[k]=taken;
         else delete S.taken[k];
       }
     };
     const start=field('#np');
-    if(start)start.onclick=()=>{store();startPack(k);close()};
-    field('#ok').onclick=()=>{store();save();close();toast('Запись сохранена')};
+    if(start)start.onclick=()=>{store();draftClear('day',k);startPack(k);close(true)};
+    field('#ok').onclick=()=>{store();save();draftClear('day',k);close(true);toast('Запись сохранена')};
     sh.classList.add('day-editor');
     bindDisclosures(sh);
-  });
+    if(draft)persist();
+  },{isDirty:()=>{
+    const note=document.querySelector('#nt');
+    if(note)dd.note=note.value;
+    return snap()!==baseline;
+  },onDiscard:()=>draftClear('day',k),onClose:()=>{
+    document.removeEventListener('visibilitychange',onHide);
+    window.removeEventListener('pagehide',persist);
+  }});
 }
 
 function openHelp(which){
@@ -879,14 +981,14 @@ function openHelp(which){
   <p>Луна ведёт записи и напоминает о приёме, но не определяет, что делать при пропуске, опоздании или других обстоятельствах.</p>
   <p>Сверься с инструкцией именно своего препарата. Если сомневаешься или нужна помощь, обратись к врачу или фармацевту.</p></div>`;
   const gen=`<h2>Как пользоваться</h2><div class="help">
-  <p>💊 <b>После приёма</b> жми "Выпила" на главной. Кольцо показывает всю пачку: красным - дни без отметки, серым - ${P().type==='break'?'перерыв':'плацебо'}.</p>
+  ${S.mode==='pill'?`<p>💊 <b>После приёма</b> жми "Выпила" на главной. Кольцо показывает всю пачку: красным - дни без отметки, серым - ${P().type==='break'?'перерыв':'плацебо'}.</p>`:''}
   <p>🩸 <b>Месячные</b>: жми "Начало месячных", потом каждый день приложение спросит, идут ли ещё. Прошлые дни можно отметить в календаре. Длину цикла и месячных меняй в настройках ⚙︎.</p>
-  <p>💊 <b>Расписание пачки</b>: Отрази уже выбранную схему кнопкой "Пропустить плацебо" или "Пропустить перерыв". Это меняет календарь и напоминания, а не назначения или отметки месячных.</p>
+  ${S.mode==='pill'?`<p>💊 <b>Расписание пачки</b>: Отрази уже выбранную схему кнопкой "Пропустить плацебо" или "Пропустить перерыв". Это меняет календарь и напоминания, а не назначения или отметки месячных.</p>
   <p>📦 <b>Новая пачка</b> отображается автоматически по календарному расписанию. Если начала раньше или позже - открой этот день в календаре и нажми "С этого дня начала новую пачку".</p>
-  <p>⏰ <b>Напоминание.</b> ${APP?'Уведомления о таблетке и месячных включаются в настройках ⚙︎ → "Уведомления".':'В браузере Луна не умеет будить телефон, поэтому поставь обычный будильник на '+P().time+'. В приложении для Android (apk) будут настоящие уведомления.'}</p>
+  <p>⏰ <b>Напоминание.</b> ${APP?'Уведомления о таблетке и месячных включаются в настройках ⚙︎ → "Уведомления".':'В браузере Луна не умеет будить телефон, поэтому поставь обычный будильник на '+P().time+'. В приложении для Android (apk) будут настоящие уведомления.'}</p>`:`<p>⏰ Напоминания о месячных можно включить в настройках, если они доступны.</p>`}
   <p>🔒 <b>Данные</b> хранятся на устройстве. Подключите Яндекс Диск в настройках, если нужна синхронизация.</p>
   <p>Луна не определяет овуляцию и не оценивает защиту от беременности.</p>
-  <button class="btn full" id="tomiss" style="margin-top:8px">Что делать при пропуске</button></div>`;
+  ${S.mode==='pill'?'<button class="btn full" id="tomiss" style="margin-top:8px">Что делать при пропуске</button>':''}</div>`;
   sheet(which==='miss'?miss:gen,(sh,close)=>{const b=sh.querySelector('#tomiss');if(b)b.onclick=()=>{close();openHelp('miss')}});
 }
 
@@ -1181,36 +1283,90 @@ function openSettings(){
   });
 }
 
+const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false};
 function setupView(){
-  return `<header><h1><span>☾</span> Луна</h1></header>
-  <div class="card"><h2 style="margin:0 0 6px">Привет!</h2><p class="mut" style="margin:0 0 14px">Пара вопросов - и можно пользоваться. Всё хранится только на этом телефоне.</p>
-  <div class="seg" id="mode"><button data-m="pill" class="on">Пью КОК</button><button data-m="natural">Без таблеток</button></div>
-  <div id="sp">
-    <label class="f">Какие таблетки?</label><input id="pn" value="Ярина Плюс">
-    <label class="f" for="ps">Схема по инструкции препарата</label><select id="ps">${PRESETS.map(x=>`<option value="${x.id}">${x.name} - ${x.hint}</option>`).join('')}</select>
-    <label class="f">Во сколько пьёшь?</label><input id="pt" type="time" value="21:00">
-    <label class="f">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" max="28" value="1">
-    <div class="dim sm" style="margin-top:4px">Посмотри на пачку: номер сегодняшней (даже если ещё не выпила)</div>
-    <label class="row" style="margin-top:12px;gap:10px;font-size:15px"><input type="checkbox" id="prev" checked style="width:20px;height:20px"> Предыдущие таблетки этой пачки выпиты</label>
-  </div>
-  <div id="sn" class="hide">
-    <label class="f">Когда начались последние месячные?</label><input id="ls" type="date" value="${today()}">
-  </div>
-  ${cycBlock('pill',S.cyc)}
-  <button class="btn main" id="go" style="margin-top:18px">Начать</button></div>
-  ${YD.cid?`<div class="card" style="text-align:center"><div class="mut sm">Уже пользуешься Луной на другом устройстве?</div>${ydOn()?`<div class="sm" style="margin-top:6px">${YD.st==='err'?esc(YD.msg):'Загружаю данные из Яндекс Диска…'}</div>`:'<button class="btn small" id="ydin" style="margin-top:8px">Войти через Яндекс</button>'}</div>`:''}`;
+  const w=setupW, back=w.step!=='start'?`<button class="btn" id="setup-back" type="button">Назад</button>`:'';
+  let body='';
+  if(w.step==='start')body=`<h2 style="margin:0 0 10px">Как начнём?</h2>
+    <button class="btn main setup-choice" data-setup="fresh" id="setup-start">Начать с нуля</button>
+    <button class="btn setup-choice" data-setup="restore">Восстановить копию Луны</button>
+    <button class="btn setup-choice" data-setup="import">Перенести из «Мой календарь»</button>
+    <button class="linkbtn" id="setup-diff" type="button">Чем отличаются копия и перенос?</button>
+    <input type="file" id="imf-setup" accept=".json,application/json,text/plain" class="hide">
+    <input type="file" id="pcf-setup" class="hide">`;
+  else if(w.step==='mode')body=`<h2 style="margin:0 0 10px">Какой режим?</h2>
+    <div class="seg" id="mode"><button type="button" data-m="pill" class="${w.mode==='pill'?'on':''}">Пью КОК</button><button type="button" data-m="natural" class="${w.mode==='natural'?'on':''}">Без таблеток</button></div>
+    <div class="setup-actions">${back}<button class="btn main" id="setup-next" ${w.mode?'':'disabled'}>Далее</button></div>`;
+  else if(w.step==='natural')body=`<h2 style="margin:0 0 10px">Последние месячные</h2>
+    <label class="f" for="ls">Когда начались последние месячные?</label><input id="ls" type="date" max="${today()}" value="${esc(w.last)}">
+    <label class="row" style="margin-top:12px;gap:10px"><input type="checkbox" id="ls-mark" ${w.mark?'checked':''} style="width:20px;height:20px"> Отметить эти дни как месячные</label>
+    <button class="btn setup-choice" id="ls-unknown" type="button">Не помню / Начать без истории</button>
+    <details class="set-nested"><summary>Длина цикла</summary>${cycBlock('natural',S.cyc)}</details>
+    <div class="setup-actions">${back}<button class="btn main" id="go">Начать</button></div>`;
+  else if(w.step==='pill1')body=`<h2 style="margin:0 0 10px">Препарат и схема</h2>
+    <label class="f" for="pn">Какие таблетки?</label><input id="pn" value="${esc(w.name)}" placeholder="Название по инструкции">
+    <label class="f" for="ps">Схема по инструкции препарата</label><select id="ps"><option value="">Выбери схему</option>${PRESETS.map(x=>`<option value="${x.id}" ${w.preset===x.id?'selected':''}>${x.name} - ${x.hint}</option>`).join('')}</select>
+    <div class="setup-actions">${back}<button class="btn main" id="setup-next">Далее</button></div>`;
+  else body=`<h2 style="margin:0 0 10px">Время и номер</h2>
+    <label class="f" for="pt">Во сколько пьёшь?</label><input id="pt" type="time" value="${esc(w.time)}">
+    <label class="f" for="pd">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" max="28" value="${esc(w.day)}">
+    <label class="row" style="margin-top:12px;gap:10px;font-size:15px"><input type="checkbox" id="prev" ${w.prev?'checked':''} style="width:20px;height:20px"> Предыдущие таблетки этой пачки выпиты</label>
+    <div class="dim sm">Время прошлых приёмов не подставляется: отметка будет без точного часа.</div>
+    <div class="setup-actions">${back}<button class="btn main" id="go">Начать</button></div>`;
+  return `<header><h1><span>☾</span> Луна</h1></header><div class="card" id="setup-card">${body}</div>
+  ${w.step==='start'&&YD.cid?`<div class="card" style="text-align:center"><div class="mut sm">Уже пользуешься Луной на другом устройстве?</div>${ydOn()?`<div class="sm" style="margin-top:6px">${YD.st==='err'?esc(YD.msg):'Загружаю данные из Яндекс Диска…'}</div>`:'<button class="btn small" id="ydin" style="margin-top:8px">Войти через Яндекс</button>'}</div>`:''}`;
 }
 function bindSetup(){
-  let mode='pill';const c=S.cyc;bindSteppers($('#app'),c,U);const yi=$('#ydin');if(yi)yi.onclick=ydLogin;
-  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));$('#sp').classList.toggle('hide',mode!=='pill');$('#sn').classList.toggle('hide',mode==='pill');document.querySelectorAll('[data-for]').forEach(x=>x.classList.toggle('hide',x.dataset.for!==mode))});
-  $('#go').onclick=()=>{
-    if(storeShellMissing())return;
-    S.mode=mode;c.auto=$('#cauto').checked;
-    if(mode==='pill'){const p=P();p.name=$('#pn').value.trim()||'КОК';const x=PRESETS.find(z=>z.id===$('#ps').value);Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=$('#pt').value||'21:00';
-      const day=Math.min(L(),Math.max(1,+$('#pd').value||1));p.packs=[add(today(),-(day-1))];if($('#prev').checked)for(let i=1;i<day;i++){const k=add(today(),-i);if(packInfo(k).active||P().type==='placebo')S.taken[k]={at:schedAt(k).toISOString()}}}
-    else{const ls=$('#ls').value,ll=c.dur;if(ls)for(let i=0;i<ll;i++){const k=add(ls,i);if(k<=today())S.days[k]={flow:i<2?3:2,sym:[],note:''}}}
-    S.setup=true;S.since=today();save();render();
+  const w=setupW, yi=$('#ydin'); if(yi)yi.onclick=ydLogin;
+  const keep=()=>{
+    if($('#pn'))w.name=$('#pn').value;
+    if($('#ps'))w.preset=$('#ps').value;
+    if($('#pt'))w.time=$('#pt').value;
+    if($('#pd'))w.day=$('#pd').value;
+    if($('#prev'))w.prev=$('#prev').checked;
+    if($('#ls'))w.last=$('#ls').value;
+    if($('#ls-mark'))w.mark=$('#ls-mark').checked;
   };
+  const goStep=step=>{keep();w.step=step;render()};
+  $('#setup-back')&&($('#setup-back').onclick=()=>goStep(w.step==='pill2'?'pill1':w.step==='pill1'||w.step==='natural'?'mode':'start'));
+  document.querySelectorAll('[data-setup]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.setup==='fresh')goStep('mode');
+    if(b.dataset.setup==='restore')$('#imf-setup').click();
+    if(b.dataset.setup==='import')$('#pcf-setup').click();
+  });
+  const diff=$('#setup-diff'); if(diff)diff.onclick=()=>sheet(`<h2>Копия и перенос</h2><p class="mut sm">Полная копия Луны возвращает дневник целиком. Перенос из «Мой календарь» только добавляет историю месячных и заметки. До подтверждения ничего не меняется.</p>`);
+  const im=$('#imf-setup'); if(im)im.onchange=e=>importData(e.target.files[0]);
+  const pc=$('#pcf-setup'); if(pc)pc.onchange=e=>importPC(e.target.files[0]);
+  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{w.mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));const n=$('#setup-next');if(n)n.disabled=false});
+  $('#setup-next')&&($('#setup-next').onclick=()=>{
+    keep();
+    if(w.step==='mode'){if(!w.mode)return;goStep(w.mode==='pill'?'pill1':'natural');return}
+    if(w.step==='pill1'){if(!w.name.trim()||!w.preset){toast('Укажи название и схему');return}goStep('pill2')}
+  });
+  if(w.step==='natural'){bindSteppers($('#app'),S.cyc,U);$('#ls-unknown').onclick=()=>{w.unknown=true;w.last='';w.mark=false;finishSetup()}}
+  $('#go')&&($('#go').onclick=finishSetup);
+}
+function finishSetup(){
+  if(storeShellMissing())return;
+  const w=setupW;
+  if($('#pn'))w.name=$('#pn').value; if($('#ps'))w.preset=$('#ps').value; if($('#pt'))w.time=$('#pt').value; if($('#pd'))w.day=$('#pd').value; if($('#prev'))w.prev=$('#prev').checked; if($('#ls'))w.last=$('#ls').value; if($('#ls-mark'))w.mark=$('#ls-mark').checked;
+  if(w.mode==='pill'){
+    if(!w.name.trim()||!w.preset){toast('Укажи название и схему');return}
+    if(!w.time||!w.day){toast('Укажи время и номер таблетки');return}
+    const x=PRESETS.find(z=>z.id===w.preset);if(!x){toast('Выбери схему');return}
+    S.mode='pill';
+    const p=P();p.name=w.name.trim();
+    Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=w.time;
+    const day=Math.min(L(),Math.max(1,+w.day||1));p.packs=[add(today(),-(day-1))];
+    if(w.prev)for(let i=1;i<day;i++){const k=add(today(),-i);if(packInfo(k).active||P().type==='placebo')S.taken[k]={at:null}}
+  }else{
+    if(!w.unknown&&!w.last){toast('Укажи дату или выбери «Не помню»');return}
+    if(w.last&&!w.mark){toast('Чтобы записать месячные, подтверди отметку');return}
+    S.mode='natural';
+    if(w.last&&w.mark)for(let i=0;i<S.cyc.dur;i++){const k=add(w.last,i);if(k<=today())S.days[k]={flow:i<2?3:2,sym:[],note:''}}
+  }
+  if($('#cauto'))S.cyc.auto=$('#cauto').checked;
+  S.setup=true;S.since=today();setupW.step='start';save();render();
 }
 
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)}
@@ -1582,22 +1738,28 @@ async function importPC(file,close){
     const notes=fs['1.note']?await pcRead(fs['1.note']):[];
     if(!per)throw new Error('noperiod');
     let np=0,nn=0,nw=0;const t=today();
-    for(const p of per){
-      const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
-      const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
-      for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow)S.days[k].flow=i<2?3:2}
-      if(add(st,len-1)<t)S.ended[st]=true;
-    }
-    for(const n of (notes||[])){
-      const k=n.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(k))continue;
-      const d=S.days[k]=S.days[k]||{sym:[],note:''};
-      if(n.note&&n.note.trim()){const tx=n.note.trim();if(!(d.note||'').includes(tx)){d.note=d.note?d.note+'\n'+tx:tx;nn++}}
-      if(n.weight>0&&!d.w){d.w=Math.round(n.weight*0.45359237*10)/10;nw++}
-      if(n.temperature>0&&!d.temp){const tc=n.temperature>50?(n.temperature-32)*5/9:n.temperature;d.temp=Math.round(tc*10)/10}
-      if(n.symptom&&typeof n.symptom==='string'&&n.symptom.trim()){d.note=d.note?d.note+'\n'+n.symptom.trim():n.symptom.trim()}
-      clean(k);
-    }
-    save();close();toast(`Перенесено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}`);
+    for(const p of per){if(/^\d{4}-\d\d-\d\d$/.test(p.date_str))np++}
+    for(const n of (notes||[])){if(n&&/^\d{4}-\d\d-\d\d$/.test(n.date_str)&&n.note&&n.note.trim())nn++;if(n&&n.weight>0)nw++}
+    confirmChange('Перенести историю?',`Будет добавлено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}. Это не полная копия Луны. До подтверждения дневник не изменится.`,()=>{
+      np=0;nn=0;nw=0;
+      for(const p of per){
+        const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
+        const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
+        for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow)S.days[k].flow=i<2?3:2}
+        if(add(st,len-1)<t)S.ended[st]=true;
+      }
+      for(const n of (notes||[])){
+        const k=n.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(k))continue;
+        const d=S.days[k]=S.days[k]||{sym:[],note:''};
+        if(n.note&&n.note.trim()){const tx=n.note.trim();if(!(d.note||'').includes(tx)){d.note=d.note?d.note+'\n'+tx:tx;nn++}}
+        if(n.weight>0&&!d.w){d.w=Math.round(n.weight*0.45359237*10)/10;nw++}
+        if(n.temperature>0&&!d.temp){const tc=n.temperature>50?(n.temperature-32)*5/9:n.temperature;d.temp=Math.round(tc*10)/10}
+        if(n.symptom&&typeof n.symptom==='string'&&n.symptom.trim()){d.note=d.note?d.note+'\n'+n.symptom.trim():n.symptom.trim()}
+        clean(k);
+      }
+      if(!S.setup){S.setup=true;S.since=S.since||today();if(!S.mode)S.mode='natural'}
+      save();if(close)close();else render();toast(`Перенесено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}`);
+    });
   }catch(e){toast('Не получилось прочитать файл. Это точно копия из "Мой календарь"?')}
 }
 
@@ -1643,7 +1805,12 @@ function doctorSummary(){
 let toastT;
 function toast(msg,undo){document.querySelectorAll('.toast').forEach(x=>x.remove());const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.innerHTML=`<span>${esc(msg)}</span>${undo?'<button>Вернуть</button>':''}`;document.body.appendChild(d);if(undo)d.querySelector('button').onclick=()=>{d.remove();undo()};clearTimeout(toastT);toastT=setTimeout(()=>d.remove(),4000)}
 const tabScroll = {};
+window.addEventListener('popstate',()=>{if(window.__lunaSheetGuard){try{history.pushState({lunaSheet:1},'')}catch(e){} window.__lunaSheetGuard()}});
 function changeTab(next) {
+  if (window.__lunaSheetGuard) {
+    window.__lunaSheetGuard();
+    if (document.querySelector('.sheet-bg')) return;
+  }
   if (next===tab) { scrollTo(0,0); return; }
   tabScroll[tab]=scrollY;
   tab=next;
@@ -1665,7 +1832,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDai
 setInterval(refreshDailyView,60000);
 const ACT=(()=>{const a=new URLSearchParams(location.search).get('a');if(a){try{history.replaceState(null,'',location.pathname)}catch(e){}}return a})();
 function runAct(){if(!ACT||!S.setup)return;const t=today();
-  if(ACT==='pill'){const pi=packInfo(t);if(!pi){toast('Пачка не начата');return}if(!pi.active&&P().type==='break'){toast('Сегодня перерыв, таблетку не пьём');return}if(S.taken[t]){toast('Сегодня уже отмечено ✓');return}S.taken[t]={at:new Date().toISOString()};save();render();toast('Отмечено: выпила 💊')}
+  if(ACT==='pill'){if(S.mode!=='pill')return;const pi=packInfo(t);if(!pi){toast('Пачка не начата');return}if(!pi.active&&P().type==='break'){toast('Сегодня перерыв, таблетку не пьём');return}if(S.taken[t]){toast('Сегодня уже отмечено ✓');return}S.taken[t]={at:new Date().toISOString()};save();render();toast('Отмечено: выпила 💊')}
   if(ACT==='start')periodCalendarMode('start')}
 if(typeof render==='function'){const lunaRender=render;render=function(){if(storeShellMissing()){const app=document.getElementById('app');const nav=document.querySelector('nav.tabs');if(nav)nav.classList.add('hide');if(app){app.dataset.screen='shell';app.innerHTML='<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-shell"><h2 style="margin:0 0 8px">Нужно перезагрузить Луну</h2><p class="mut" style="margin:0 0 10px">Часть файлов приложения не загрузилась. Данные на устройстве не изменены.</p><button class="btn" id="store-reload">Перезагрузить</button></div>';const b=document.getElementById('store-reload');if(b)b.onclick=()=>location.reload()}return}return lunaRender()}}
 if(!storeShellMissing()&&pillBridge)nativeSchedule();

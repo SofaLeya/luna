@@ -21,9 +21,10 @@ function calendarPill(k, now) {
   const taken = S.taken[k];
   if (!pack.active && P().type==='break') return {icon:'—',kind:'rest',label:'Перерыв в приёме'};
   if (!pack.active) return {icon:taken?'◉':'○',kind:'placebo',label:taken?'Плацебо принято':'Плацебо'};
+  if (k>now) return {icon:'·',kind:'plan',label:'По плану'};
   if (taken) return lateH(k)>=12
     ? {icon:'!',kind:'miss',label:'Таблетка принята с опозданием'}
-    : {icon:'✓',kind:'ok',label:'Таблетка принята'};
+    : {icon:'✓',kind:'ok',label:takenAt(taken)?'Таблетка принята':'Таблетка принята, время неизвестно'};
   return k<now&&!(S.since&&k<S.since) ? {icon:'×',kind:'miss',label:'Таблетка не отмечена'} : null;
 }
 

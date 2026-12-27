@@ -1,5 +1,6 @@
 // Виртуальный блистер: схема не меняется, история через S.taken, фото локально.
 const { test, expect } = require('@playwright/test');
+const { finishPill } = require('./luna-setup');
 const path = require('path');
 
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -12,8 +13,7 @@ test.beforeEach(async ({ page }) => {
 
 async function setup(page, day = 11) {
   await page.goto('/index.html');
-  await page.fill('#pd', String(day));
-  await page.click('#go');
+  await finishPill(page, { day });
   await expect(page.locator('.pill-today')).toBeVisible();
 }
 const ev = (page, js) => page.evaluate(js);

@@ -605,7 +605,7 @@ async function storeWipeLocal() {
     storeRestoreStorage(prev);
     return { ok: false, err: 'Не удалось очистить локальное хранилище. Профиль оставлен.' };
   }
-  try { localStorage.removeItem('luna-yd-oauth'); localStorage.removeItem('luna-yd-pending'); } catch (e) {}
+  try { localStorage.removeItem('luna-yd-oauth'); localStorage.removeItem('luna-yd-pending'); localStorage.removeItem('luna-draft'); } catch (e) {}
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
     catch (e) {

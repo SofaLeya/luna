@@ -3,7 +3,7 @@ const BUILD = 'development';
 const MANIFEST_HASH = 'development';
 const LEGACY = null;
 const FILES = [
-  'index.html', 'manifest.webmanifest', 'styles/base.css', 'styles/screens.css',
+  'index.html', 'manifest.webmanifest', 'styles/base.css', 'styles/screens.css', 'styles/setup.css',
   'scripts/start.js', 'scripts/app.js', 'scripts/store.js', 'scripts/screens.js', 'scripts/calendar.js', 'scripts/blister.js', 'assets/fonts/manrope-cyrillic.woff2', 'assets/fonts/manrope-latin.woff2',
   'icon-192.png', 'icon-512.png', 'icon-maskable-192.png', 'icon-maskable-512.png',
   ...['dream','moon','pink','stars','dusk','crescent','cloudbank'].map(id => 'assets/sky/' + id + '.webp'),
