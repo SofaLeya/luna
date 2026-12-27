@@ -331,7 +331,9 @@ public class MainActivity extends Activity {
 
     private void onHostMessage(WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame,
             JavaScriptReplyProxy replyProxy) {
-        if (!isMainFrame || !trustedPage || !BridgeAuth.trustedOrigin(sourceOrigin)) return;
+        if (!isMainFrame || !trustedPage) return;
+        if (sourceOrigin != null && !BridgeAuth.trustedOrigin(sourceOrigin)) return;
+        if (sourceOrigin == null && (web == null || !lunaPage(web.getUrl()))) return;
         if (message == null || !"session".equals(message.getData())) return;
         replyProxy.postMessage(pillSession);
     }

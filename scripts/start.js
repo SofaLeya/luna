@@ -56,25 +56,25 @@ lunaWaitForBridge(()=>{
   // Real APK injects LunaNative. Mock tests only stub AndroidApp and keep the
   // window-message session. Missing LunaHost on a real APK is fail-closed.
   if (window.LunaNative && !window.LunaHost) { lunaNativeFail(); return; }
+  let done=false;
+  const fail=()=>{ if(done)return; done=true; if(window.LunaNative) lunaNativeFail(); };
+  const accept=session=>{
+    if (done) return false;
+    if (!lunaAcceptSession(session)) return false;
+    done=true;
+    return true;
+  };
   if (window.LunaHost) {
-    let done=false;
-    const fail=()=>{ if(done)return; done=true; if(window.LunaNative) lunaNativeFail(); };
     window.LunaHost.onmessage=event=>{
-      if (done) return;
-      if (lunaAcceptSession(typeof event.data==='string'?event.data:'')) {
-        done=true;
-        window.LunaHost.onmessage=null;
-      }
+      if (accept(typeof event.data==='string'?event.data:'')) window.LunaHost.onmessage=null;
     };
     window.LunaHost.postMessage('session');
-    if (window.LunaNative) setTimeout(fail, 10000);
-    return;
   }
   function receiveSession(event) {
     if (typeof event.data!=='string' || !event.data.startsWith('luna-pill/')) return;
-    const session=event.data.slice('luna-pill/'.length);
-    if (!lunaAcceptSession(session)) return;
+    if (!accept(event.data.slice('luna-pill/'.length))) return;
     window.removeEventListener('message',receiveSession);
   }
   window.addEventListener('message',receiveSession);
+  if (window.LunaNative) setTimeout(fail, 10000);
 });
