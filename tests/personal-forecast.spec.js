@@ -199,7 +199,7 @@ test('import history never creates a bleed forecast in a skipped interval or con
   expect(await page.evaluate(()=>nextBleedStart(today()))).toBe(await page.evaluate(date=>add(date,21),before));
   await page.evaluate(()=>{P().active=28;P().inactive=0;P().skip={};save();render()});
   expect(await page.evaluate(()=>nextBleedStart(today()))).toBe(null);
-  await expect(page.locator('.hero .hb')).toHaveText('не ожидаются');
+  await expect(page.locator('.hero .hb')).toHaveText('Нет календарного прогноза');
 });
 
 

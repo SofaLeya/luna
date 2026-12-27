@@ -54,15 +54,25 @@ test('отметка таблетки и отмена отметки', async ({ 
   await expect(page.locator('[data-mark]').first()).toBeVisible();
 });
 
-test('пропуск таблетки на 1-й неделе + близость = предупреждение о риске', async ({ page }) => {
+test('отсутствие отметки на 1-й неделе и интимная запись: нейтральное предупреждение', async ({ page }) => {
   await setup(page, { day: 5, prev: false });
   await ev(page, `S.since=add(today(),-10);const y=add(today(),-6);S.days[y]={sym:[],note:'',sx:true};save();render()`);
   const a = page.locator('.alert.bad').first();
   await expect(a).toContainText('Не отмечены таблетки');
-  await expect(a).toContainText('есть риск');
+  await expect(a).toContainText('инструкцией своего препарата');
+  await expect(a.locator('[data-mark]')).toHaveText('Выпила 19.11');
+  await expect(a.locator('[data-mark]')).toHaveAttribute('data-mark','2026-11-19');
+  await expect(a).not.toContainText('близость');
+  await expect(a).not.toContainText('есть риск');
+  await expect(a).not.toContainText('7 дней нужна');
+  await a.locator('[data-help="miss"]').click();
+  await expect(page.locator('.sheet')).toContainText('инструкцией именно своего препарата');
+  await expect(page.locator('.sheet')).not.toContainText('Защита сохраняется');
+  await expect(page.locator('.sheet')).not.toContainText('выпей последнюю');
+  expect(await ev(page, 'S.days[add(today(),-6)].sx')).toBe(true);
 });
 
-test('отменить месячные: пачка без плацебо, прогноз сдвигается и возвращается', async ({ page }) => {
+test('ручная отметка пачки без плацебо: прогноз сдвигается и возвращается', async ({ page }) => {
   await setup(page, { day: 5 });
   const before = await ev(page, 'nextBleedStart(today())');
   await expect(page.locator('.pack-skip-chip[data-skip]')).toBeVisible();
@@ -76,7 +86,7 @@ test('отменить месячные: пачка без плацебо, пр�
   expect(await ev(page, 'nextBleedStart(today())')).toBe(before);
 });
 
-test('на плацебо: отменить месячные = новая пачка сегодня', async ({ page }) => {
+test('на плацебо: вручную отметить начало новой пачки сегодня', async ({ page }) => {
   await setup(page, { day: 24 });
   await expect(page.locator('.pack-skip-chip[data-skipnow]')).toBeVisible();
   await page.click('[data-skipnow]'); await page.click('[data-skipnow]');
@@ -135,13 +145,23 @@ test('календарь: отметить и стереть диапазон, �
   await expect(page.locator('.cal-head b')).toHaveText('декабрь 2026');
 });
 
-test('важные даты: прогноз пересекается с планом и пересчитывается после отмены', async ({ page }) => {
+test('важные даты только показывают пересечение; прогноз пересчитывается после ручной отметки схемы', async ({ page }) => {
   await setup(page, { day: 1 });
   await ev(page, `S.plans=[{name:'Отпуск',from:'2026-12-11',to:'2026-12-15'}];save()`);
+  const before = await ev(page,'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days,plans:S.plans})');
   await page.click('[data-tab=care]');
   await expect(page.locator('.plan-it')).toContainText('Возможное пересечение с месячными');
-  await page.click('[data-plan-fix="0"]'); await page.click('[data-plan-fix="0"]');
+  await expect(page.locator('[data-plan-fix]')).toHaveCount(0);
+  await expect(page.locator('.plan-it')).toContainText('Это прогноз, схема приёма не меняется.');
+  expect(await ev(page,'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days,plans:S.plans})')).toBe(before);
+  await page.click('[data-tab=today]');
+  await page.click('[data-skip]');
+  expect(await ev(page,'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days,plans:S.plans})')).toBe(before);
+  await expect(page.locator('[data-skip]')).toContainText('Меняем календарь и напоминания');
+  await page.click('[data-skip]');
+  await page.click('[data-tab=care]');
   await expect(page.locator('.plan-it')).toContainText('По прогнозу пересечения нет');
+  expect(await ev(page,'JSON.stringify({taken:S.taken,days:S.days})')).toBe(JSON.stringify({taken:JSON.parse(before).taken,days:JSON.parse(before).days}));
 });
 
 test('перенос из "Мой календарь"', async ({ page }) => {
@@ -302,6 +322,8 @@ test('apk: расписание уведомлений уходит в Android',
   expect(ids).toContain('p2026-11-20');      // таблетка сегодня в 21:00
   expect(ids).toContain('p22026-11-20');     // повтор через 2 часа
   expect(ids).toContain('l2026-11-21');      // завтра последняя активная
+  expect(await ev(page,"window.__sched.find(x=>x.id==='l2026-11-21').text")).toBe('Проверь календарное расписание в Луне.');
+  expect(await ev(page,"window.__sched.find(x=>x.id==='b2026-11-22').title")).toContain('могут начаться завтра');
   expect(ids).toContain('b2026-11-22');      // за день до месячных (с 23.11)
   await page.click('[data-mark]');
   expect(await ev(page, 'window.__sched.map(x=>x.id)')).not.toContain('p2026-11-20');
