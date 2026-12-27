@@ -30,7 +30,7 @@ test('пустая и чужая копия не затирают дневник
   await page.click('.set-nested > summary');
   await page.fill('#imt', '{"pill":{},"days":{}}');
   await page.click('#imtb');
-  await expect(page.locator('.toast')).toContainText(/неполная|не похоже|признак/i);
+  await expect(page.locator('.toast')).toContainText(/неполная|не похоже|признак|схема|поврежд/i);
   expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('синтетика');
   await page.fill('#imt', '{"foo":1}');
   await page.click('#imtb');
@@ -246,7 +246,7 @@ test('P1.1: неполная копия, pill:{}, nested null не приним�
   for (const bad of ['{"v":1,"pill":{},"days":{}}', '{"v":1,"setup":true,"mode":"pill","pill":{},"days":{}}']) {
     await page.fill('#imt', bad);
     await page.click('#imtb');
-    await expect(page.locator('.toast')).toContainText(/неполная|нет схемы|не похоже/i);
+    await expect(page.locator('.toast')).toContainText(/неполная|нет схемы|не похоже|поврежд/i);
     expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('синтетика');
   }
   expect(await ev(page, `storeInspect({v:1,setup:true,mode:'pill',pill:${JSON.stringify(FULL_PILL)},days:{'2026-11-10':null}},{source:'import'}).ok`)).toBeFalsy();
@@ -443,4 +443,205 @@ test('P1.4: отсутствие bridge читает LS; ошибка clear на
   expect(await p2.evaluate(() => localStorage.getItem('luna-v1'))).toContain('keep');
   expect(await p2.evaluate(() => localStorage.getItem('mock-native'))).toContain('keep');
   await p2.close();
+});
+
+test('P1 mixed shell: старый SW + old index/new app без store.js не стирает дневник', async ({ browser }) => {
+  test.setTimeout(60000);
+  const { execSync } = require('child_process');
+  const fs = require('fs');
+  const http = require('http');
+  const path = require('path');
+  const old = f => execSync('git show d673a87:' + f);
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+  let mode = 'old';
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    let file = url.pathname.replace(/^\//, '') || 'index.html';
+    if (mode === 'mixed' && (file === 'index.html' || file === 'sw.js' || file === 'scripts/store.js')) { req.destroy(); return; }
+    const send = buf => { res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }); res.end(buf); };
+    try {
+      if (mode === 'old' && ['index.html', 'sw.js', 'scripts/start.js', 'scripts/app.js', 'scripts/screens.js', 'scripts/calendar.js', 'scripts/blister.js'].includes(file)) return send(old(file));
+      send(fs.readFileSync(path.join(process.cwd(), file)));
+    } catch (e) { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(8777, '127.0.0.1', r));
+  const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:8777', serviceWorkers: 'allow', timezoneId: 'Europe/Moscow' });
+  await ctx.clock.setFixedTime(NOW);
+  const page = await ctx.newPage();
+  await page.goto('/index.html');
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBeTruthy();
+  const profile = {
+    v: 1, setup: true, mode: 'natural', since: '2026-11-01',
+    pill: FULL_PILL, days: { '2026-11-10': { note: 'keep-shell' } }, taken: {}, visits: [], plans: [],
+  };
+  await page.evaluate(p => localStorage.setItem('luna-v1', JSON.stringify(p)), profile);
+  await page.reload();
+  await expect(page.locator('.hero')).toBeVisible();
+  mode = 'mixed';
+  await page.reload();
+  await expect(page.locator('#store-shell')).toBeVisible();
+  await expect(page.locator('#go')).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('luna-v1')).days['2026-11-10'].note)).toBe('keep-shell');
+  await page.evaluate(() => { try { save(); } catch (e) {} });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('luna-v1')).days['2026-11-10'].note)).toBe('keep-shell');
+  mode = 'new';
+  await page.reload();
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await page.evaluate(() => S.days['2026-11-10'].note)).toBe('keep-shell');
+  await ctx.close();
+  await new Promise(r => server.close(r));
+});
+
+test('P1 sync: поздний meta/download после wipe сбрасывает busy; restore стопает sync', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  disk.delayMeta = 0; disk.delayDown = 0; disk.delayPut = 0;
+  const wrap = async route => {
+    const u = route.request().url(), m = route.request().method();
+    if (disk.delayMeta && m === 'GET' && u.includes('cloud-api') && u.includes('fields=modified')) await new Promise(r => setTimeout(r, disk.delayMeta));
+    if (disk.delayPut && u.includes('up.test')) await new Promise(r => setTimeout(r, disk.delayPut));
+    return fake(route);
+  };
+  await page.route('**/*', wrap);
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'local'};save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => disk.file !== null).toBeTruthy();
+  disk.delayMeta = 700;
+  const syncing = page.evaluate(`ydSync()`);
+  await page.waitForTimeout(80);
+  await ev(page, `storeWipeDisk()`);
+  await syncing;
+  expect(await ev(page, `YD.busy`)).toBeFalsy();
+  expect(disk.file).toBeNull();
+  await ev(page, `storeHoldSet(false)`);
+  disk.delayMeta = 0;
+  await ev(page, `ydSync()`);
+  expect(await ev(page, `YD.busy`)).toBeFalsy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('local');
+
+  disk.delayDown = 700;
+  await ev(page, `ydSet({mod:'stale'})`);
+  const pulling = page.evaluate(`ydSync()`);
+  await page.waitForTimeout(80);
+  const copy = await ev(page, `JSON.stringify({...S, days:{...S.days, '2026-11-10':{note:'restored'}}})`);
+  await ev(page, `storeApplyBackup(${copy})`);
+  await pulling;
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('restored');
+  expect(await ev(page, `YD.busy`)).toBeFalsy();
+});
+
+test('P1 IDs: занятый leg-id не дублируется; правка без ID не воскрешает удаление', async ({ page }) => {
+  await setup(page);
+  const ids = await ev(page, `(()=>{
+    const a={date:'2026-10-01',type:'УЗИ',note:'архив'};
+    const h=storeHash(storeCanon('visits',a));
+    S.visits=[{...a,id:'leg-v-'+h+'-1'},{...a}];
+    storeEnsureIds(S);
+    return S.visits.map(v=>v.id);
+  })()`);
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(new Set(ids).size).toBe(2);
+
+  const kept = await ev(page, `(()=>{
+    const base={visits:[{id:'vx',date:'2026-10-01',type:'УЗИ',note:'архив'}],plans:[],gone:{visits:{},plans:{}}};
+    const local={visits:[],plans:[],gone:{visits:{vx:1},plans:{}},goneRef:{visits:{vx:{date:'2026-10-01',type:'УЗИ',note:'архив'}},plans:{}}};
+    const remote={visits:[{date:'2026-10-01',type:'УЗИ',note:'правка'}],plans:[]};
+    const r=storeNormProfile(remote, base);
+    const merged=storeApplyGone(merge3(base, local, r));
+    return {id:r.visits[0].id, n:merged.visits.length, conflict:storeGoneConflict(merged, local, base)};
+  })()`);
+  expect(kept.id).toBe('vx');
+  expect(kept.n).toBe(0);
+
+  const noBase = await ev(page, `(()=>{
+    const local={visits:[],plans:[],gone:{visits:{vx:1},plans:{}},goneRef:{visits:{vx:{date:'2026-10-01',type:'УЗИ',note:'архив'}},plans:{}}};
+    const remote=storeNormProfile({visits:[{date:'2026-10-01',type:'УЗИ',note:'правка'}],plans:[]});
+    const merged=storeApplyGone(merge3(undefined, local, remote));
+    return {n:merged.visits.length, conflict:storeGoneConflict(merged, local)};
+  })()`);
+  expect(noBase.conflict).toBeTruthy();
+});
+
+test('P1 валидация: packs:null, packs строкой, невозможная дата и time:123 в карантине; старые профили открываются', async ({ page }) => {
+  await page.goto('/index.html');
+  const bad = [
+    { setup: true, mode: 'pill', pill: { ...FULL_PILL, packs: null }, days: {} },
+    { setup: true, mode: 'pill', pill: { name: 'Тест', time: '21:00', packs: '2026-11-01' }, days: {} },
+    { setup: true, mode: 'pill', pill: { ...FULL_PILL, packs: ['2026-99-99'] }, days: {} },
+    { setup: true, mode: 'pill', pill: { ...FULL_PILL, time: 123 }, days: {} },
+  ];
+  for (const o of bad) {
+    expect(await ev(page, `storeInspect(${JSON.stringify(o)},{source:'local'}).ok`)).toBeFalsy();
+    expect(await ev(page, `storeInspect(${JSON.stringify(o)},{source:'import'}).ok`)).toBeFalsy();
+  }
+  expect(await ev(page, `storeInspect({setup:true,mode:'natural',days:{'2026-11-10':{flow:3}}},{source:'local'}).ok`)).toBeTruthy();
+  expect(await ev(page, `storeInspect({setup:true,mode:'pill',pill:{packs:['2025-11-21'],time:'21:00'},days:{'2025-11-21':{flow:3}}},{source:'local'}).ok`)).toBeTruthy();
+  expect(await ev(page, `storeInspect({setup:true,mode:'pill',pill:{name:'Тест',time:'19:00',type:'placebo',packs:['2026-09-01']},days:{}},{source:'local'}).ok`)).toBeTruthy();
+
+  const broken = JSON.stringify({ v: 1, setup: true, mode: 'pill', pill: { ...FULL_PILL, time: 123 }, days: { '2026-11-10': { note: 'x' } }, taken: {}, visits: [], plans: [] });
+  await page.evaluate(raw => localStorage.setItem('luna-v1', raw), broken);
+  await page.reload();
+  await expect(page.locator('#store-recovery')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBe(broken);
+});
+
+test('P1 native rollback: native-only и stale LS; отказ после native write; rollback failure блокирует запись', async ({ page }) => {
+  const keep = JSON.stringify({
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01', pill: FULL_PILL,
+    taken: {}, days: { '2026-11-10': { note: 'KEEP' } }, ended: {}, visits: [], plans: [], gone: { visits: {}, plans: {} },
+  });
+  const stale = JSON.stringify({
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01', pill: FULL_PILL,
+    taken: {}, days: { '2026-11-10': { note: 'STALE' } }, ended: {}, visits: [], plans: [],
+  });
+  await page.addInitScript(({ keep, stale }) => {
+    window.addEventListener('load', () => window.postMessage('luna-pill/session', '*'));
+    localStorage.removeItem('luna-v1');
+    if (!localStorage.getItem('mock-native')) localStorage.setItem('mock-native', keep);
+    window.__stale = stale;
+    window.__failNativeRestore = false;
+    window.AndroidApp = {
+      validPillSession: s => s === 'session', hasPillActions: () => true, setSchedule() {}, notificationsAllowed: () => true, setBars() {},
+      pillStorage(session, op, data) {
+        if (op === 'load') return JSON.stringify({ state: localStorage.getItem('mock-native') });
+        if (op === 'outstanding') return '{"dates":[]}';
+        if (op === 'clear') { localStorage.removeItem('mock-native'); return '{}'; }
+        const req = JSON.parse(data);
+        if (window.__failNativeRestore && String(req.state).includes('KEEP')) throw new Error('rollback-native');
+        localStorage.setItem('mock-native', req.state);
+        return '{}';
+      },
+    };
+  }, { keep, stale });
+  await page.goto('/index.html');
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('KEEP');
+  await page.evaluate(() => {
+    const orig = localStorage.setItem.bind(localStorage);
+    window.__setItem = orig;
+    localStorage.setItem = (k, v) => { if (k === 'luna-v1') throw new DOMException('quota', 'QuotaExceededError'); return orig(k, v); };
+  });
+  const copy = await ev(page, `JSON.stringify({...S, days:{'2026-11-12':{note:'NEW'}}})`);
+  const applied = await ev(page, `storeApplyBackup(${copy})`);
+  expect(applied.ok).toBeFalsy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('KEEP');
+  expect(await page.evaluate(() => localStorage.getItem('mock-native'))).toContain('KEEP');
+  expect(await page.evaluate(() => localStorage.getItem('mock-native'))).not.toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBeNull();
+
+  await page.evaluate(s => { localStorage.setItem = window.__setItem || localStorage.setItem.bind(localStorage); localStorage.setItem('luna-v1', s); }, stale);
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('KEEP');
+
+  await page.evaluate(() => {
+    window.__failNativeRestore = true;
+    const orig = window.__setItem;
+    localStorage.setItem = (k, v) => { if (k === 'luna-v1') throw new DOMException('quota', 'QuotaExceededError'); return orig(k, v); };
+  });
+  const applied2 = await ev(page, `storeApplyBackup(${copy})`);
+  expect(applied2.ok).toBeFalsy();
+  expect(await ev(page, `storeBroken()`)).toBeTruthy();
+  expect(await ev(page, `saveLocal()`)).toBeFalsy();
+  await ev(page, `render()`);
+  await expect(page.locator('#store-recovery')).toBeVisible();
+  await expect(page.locator('#rq-pre')).toBeVisible();
 });

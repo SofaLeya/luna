@@ -31,6 +31,11 @@ function storeAbortSync() {
   try { if (YD.ac) YD.ac.abort(); } catch (e) {}
   YD.ac = null;
 }
+async function storeHaltSync() {
+  storeBump();
+  const pending = typeof YD !== 'undefined' && YD.inflight;
+  if (pending) { try { await pending; } catch (e) {} }
+}
 function storeBump() {
   const n = storeGen() + 1;
   storeWrite(STORE_GEN, String(n));
@@ -40,7 +45,13 @@ function storeBump() {
 function storeSyncAlive(gen) { return !storeHold() && storeGen() === gen; }
 
 function storeLooksObject(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
-function storeDateOk(k) { return typeof k === 'string' && STORE_DATE.test(k); }
+function storeDateOk(k) {
+  if (typeof k !== 'string' || !STORE_DATE.test(k)) return false;
+  const y = +k.slice(0, 4), m = +k.slice(5, 7), d = +k.slice(8, 10);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+const STORE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function storeRawProfile() {
   if (typeof pillBridge !== 'undefined' && pillBridge) {
@@ -84,11 +95,26 @@ function storeTakenOk(t) {
 }
 function storePillOk(p, { legacy = false } = {}) {
   if (!storeLooksObject(p)) return false;
-  if (p.packs != null && (!Array.isArray(p.packs) || p.packs.some(x => !storeDateOk(x)))) return false;
-  if (legacy) return true;
   const keys = Object.keys(p);
   if (!keys.length) return false;
-  return !!(p.name || p.preset || p.packs || p.active != null || p.time);
+  if (p.packs !== undefined) {
+    if (!Array.isArray(p.packs) || p.packs.some(x => !storeDateOk(x))) return false;
+  } else if (!legacy) return false;
+  if (p.time !== undefined && p.time !== null) {
+    if (typeof p.time !== 'string' || !STORE_TIME.test(p.time)) return false;
+  } else if (!legacy) return false;
+  if (p.name != null && typeof p.name !== 'string') return false;
+  if (p.preset != null && typeof p.preset !== 'string') return false;
+  if (p.active != null && (typeof p.active !== 'number' || p.active < 1 || p.active > 120)) return false;
+  if (p.inactive != null && (typeof p.inactive !== 'number' || p.inactive < 0 || p.inactive > 14)) return false;
+  if (p.type != null && p.type !== 'placebo' && p.type !== 'break') return false;
+  if (p.stock != null && (typeof p.stock !== 'number' || p.stock < 0)) return false;
+  if (p.skip != null) {
+    if (!storeLooksObject(p.skip)) return false;
+    for (const k of Object.keys(p.skip)) if (!storeDateOk(k)) return false;
+  }
+  if (legacy) return !!(p.packs || p.time || p.name || p.preset || p.active != null);
+  return !!(p.name || p.preset || (p.packs && p.packs.length) || p.active != null || p.time);
 }
 
 function storeMigrateLegacy(o) {
@@ -128,8 +154,10 @@ function storeInspect(o, { source = 'import' } = {}) {
     if (o.taken != null && !storeTakenOk(o.taken)) return false;
     return true;
   };
-  const partialPill = o.pill == null || (storeLooksObject(o.pill) && Object.keys(o.pill).length > 0
-    && !storePillOk(o.pill) && !!(o.pill.packs || o.pill.time || o.pill.name || o.pill.preset || o.pill.active != null));
+  if (o.pill != null && !storePillOk(o.pill, { legacy: source === 'local' })) {
+    return { ok: false, err: 'Схема таблеток повреждена.' };
+  }
+  const partialPill = o.pill == null || (storeLooksObject(o.pill) && !storePillOk(o.pill) && storePillOk(o.pill, { legacy: true }));
   const legacyLocal = source === 'local' && hasSetup && hasMode && storeLooksObject(o.days) && partialPill;
 
   if (legacyLocal) {
@@ -174,30 +202,57 @@ function storeCanon(kind, x) {
   if (kind === 'visits') return ['v', x.date || '', x.type || '', x.note || ''].join('|');
   return ['p', x.name || '', x.from || '', x.to || x.from || ''].join('|');
 }
-function storeAssignListIds(list, kind) {
-  const seen = {};
+function storeAssignListIds(list, kind, baseList) {
+  const used = new Set();
+  (list || []).forEach(item => { if (storeLooksObject(item) && item.id) used.add(item.id); });
+  const takenBase = new Set();
+  const base = Array.isArray(baseList) ? baseList.filter(storeLooksObject) : [];
+  const inherit = (item, pred) => {
+    const hit = base.find(b => b.id && !takenBase.has(b.id) && !used.has(b.id) && pred(b, item));
+    if (!hit) return false;
+    item.id = hit.id;
+    used.add(hit.id);
+    takenBase.add(hit.id);
+    return true;
+  };
+  (list || []).forEach(item => {
+    if (storeLooksObject(item) && item.id) takenBase.add(item.id);
+  });
   (list || []).forEach(item => {
     if (!storeLooksObject(item) || item.id) return;
-    const fp = storeCanon(kind, item);
-    const n = seen[fp] = (seen[fp] || 0) + 1;
-    item.id = 'leg-' + kind[0] + '-' + storeHash(fp) + '-' + n;
+    inherit(item, (b, it) => storeCanon(kind, b) === storeCanon(kind, it));
+  });
+  (list || []).forEach(item => {
+    if (!storeLooksObject(item) || item.id) return;
+    inherit(item, (b, it) => kind === 'visits' ? b.date === it.date && b.type === it.type : (b.name || '') === (it.name || '') && b.from === it.from);
+  });
+  (list || []).forEach(item => {
+    if (!storeLooksObject(item) || item.id) return;
+    const hash = storeHash(storeCanon(kind, item));
+    let n = 1, id;
+    do { id = 'leg-' + kind[0] + '-' + hash + '-' + n; n++; } while (used.has(id));
+    item.id = id;
+    used.add(id);
   });
 }
-function storeEnsureIds(s) {
+function storeEnsureIds(s, base) {
   if (!s) return s;
   s.visits = Array.isArray(s.visits) ? s.visits.filter(storeLooksObject) : [];
   s.plans = Array.isArray(s.plans) ? s.plans.filter(storeLooksObject) : [];
   s.gone = storeLooksObject(s.gone) ? s.gone : {};
   s.gone.visits = storeLooksObject(s.gone.visits) ? s.gone.visits : {};
   s.gone.plans = storeLooksObject(s.gone.plans) ? s.gone.plans : {};
-  storeAssignListIds(s.visits, 'visits');
-  storeAssignListIds(s.plans, 'plans');
+  s.goneRef = storeLooksObject(s.goneRef) ? s.goneRef : {};
+  s.goneRef.visits = storeLooksObject(s.goneRef.visits) ? s.goneRef.visits : {};
+  s.goneRef.plans = storeLooksObject(s.goneRef.plans) ? s.goneRef.plans : {};
+  storeAssignListIds(s.visits, 'visits', base && base.visits);
+  storeAssignListIds(s.plans, 'plans', base && base.plans);
   return s;
 }
-function storeNormProfile(s) {
+function storeNormProfile(s, base) {
   if (!s) return s;
   const c = JSON.parse(JSON.stringify(s));
-  return storeEnsureIds(c);
+  return storeEnsureIds(c, base);
 }
 function storeApplyGone(s) {
   storeEnsureIds(s);
@@ -209,8 +264,26 @@ function storeForget(kind, item) {
   if (!item) return;
   S.gone = S.gone || { visits: {}, plans: {} };
   S.gone[kind] = S.gone[kind] || {};
+  S.goneRef = S.goneRef || { visits: {}, plans: {} };
+  S.goneRef[kind] = S.goneRef[kind] || {};
   if (!item.id) storeEnsureIds(S);
   S.gone[kind][item.id] = Date.now();
+  S.goneRef[kind][item.id] = { date: item.date, type: item.type, note: item.note || '', name: item.name, from: item.from, to: item.to };
+}
+function storeGoneConflict(merged, local, base) {
+  const refs = Object.assign({}, (local && local.goneRef && local.goneRef.visits) || {}, (merged && merged.goneRef && merged.goneRef.visits) || {});
+  const gone = Object.assign({}, (local && local.gone && local.gone.visits) || {}, (merged && merged.gone && merged.gone.visits) || {});
+  const localIds = new Set(((local && local.visits) || []).map(v => v && v.id).filter(Boolean));
+  const mergedIds = new Set(((merged && merged.visits) || []).map(v => v && v.id).filter(Boolean));
+  const baseVisits = (base && base.visits) || [];
+  for (const id of Object.keys(gone)) {
+    if (mergedIds.has(id) || localIds.has(id)) continue;
+    const ref = refs[id] || baseVisits.find(v => v && v.id === id);
+    if (!ref) continue;
+    const hit = ((merged && merged.visits) || []).find(v => v && v.date === ref.date && v.type === ref.type && !localIds.has(v.id));
+    if (hit) return true;
+  }
+  return false;
 }
 
 function storeItemKey(x) {
@@ -303,7 +376,26 @@ function storeLoadState() {
   return storeApplyGone(chk.data);
 }
 
+function storeNativeState() {
+  if (typeof pillBridge === 'undefined' || !pillBridge) return { state: null, error: false };
+  try { return { state: pillRequest('load').state, error: false }; }
+  catch (e) { return { state: null, error: true }; }
+}
+function storeCapturePrev() {
+  const native = storeNativeState();
+  return {
+    S: JSON.parse(JSON.stringify(typeof S !== 'undefined' ? S : {})),
+    broken: STORE_BROKEN,
+    hold: storeHold(),
+    ls: storeRead(KEY),
+    native: native.state,
+    nativeErr: native.error,
+    q: storeRead(STORE_Q),
+  };
+}
+function storeWritesBlocked() { return !!(STORE_BROKEN && STORE_BROKEN.lock); }
 function storePersistCurrent() {
+  if (storeWritesBlocked()) return false;
   const raw = JSON.stringify(S);
   try {
     if (typeof nativeSchedule === 'function') nativeSchedule();
@@ -317,74 +409,93 @@ function storePersistCurrent() {
   }
   return storeRead(KEY) === raw;
 }
-function storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ) {
+function storeRestoreStorage(prev) {
+  const prevS = prev.S, prevBroken = prev.broken, prevHold = prev.hold, prevQ = prev.q;
   S = prevS;
   STORE_BROKEN = prevBroken;
   if (prevHold) storeHoldSet(true); else storeHoldSet(false);
-  if (prevRaw != null) storeWrite(KEY, prevRaw); else storeRemove(KEY);
+  if (prev.ls != null) storeWrite(KEY, prev.ls); else storeRemove(KEY);
   if (prevQ != null) storeWrite(STORE_Q, prevQ); else storeRemove(STORE_Q);
+  let nativeOk = true;
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try {
-      if (prevRaw) {
+      if (prev.native) {
         const keep = STORE_BROKEN;
         STORE_BROKEN = null;
-        S = prevS;
+        try {
+          S = JSON.parse(prev.native);
+        } catch (e) { S = prevS; }
         if (typeof nativeSchedule === 'function') nativeSchedule();
+        const back = pillRequest('load').state;
+        nativeOk = !!back && JSON.stringify(JSON.parse(back)) === JSON.stringify(JSON.parse(prev.native));
+        S = prevS;
         STORE_BROKEN = keep;
-      } else pillRequest('clear');
-    } catch (e) {}
+      } else if (!prev.nativeErr) {
+        pillRequest('clear');
+        nativeOk = !pillRequest('load').state;
+      }
+    } catch (e) { nativeOk = false; }
   } else if (typeof nativeSchedule === 'function') {
     try { nativeSchedule(); } catch (e) {}
   }
+  const lsOk = prev.ls != null ? storeRead(KEY) === prev.ls : storeRead(KEY) == null;
+  const holdOk = storeHold() === !!prevHold;
+  const qOk = (prevQ == null && storeRead(STORE_Q) == null) || storeRead(STORE_Q) === prevQ;
+  if (!nativeOk || !lsOk || !holdOk || !qOk) {
+    STORE_BROKEN = {
+      raw: prev.native || prev.ls || '',
+      src: 'rollback',
+      lock: true,
+      err: 'Не удалось вернуть прежние данные после ошибки записи. Запись заблокирована. Восстановите снимок перед заменой.',
+    };
+    return false;
+  }
+  return true;
 }
 
-function storeApplyBackup(data) {
-  const prevS = JSON.parse(JSON.stringify(typeof S !== 'undefined' ? S : {}));
-  const prevBroken = STORE_BROKEN;
-  const prevHold = storeHold();
-  const prevRaw = storeRead(KEY);
-  const prevQ = storeRead(STORE_Q);
+async function storeApplyBackup(data) {
+  if (typeof storeHaltSync === 'function') await storeHaltSync();
+  const prev = storeCapturePrev();
+  if (prev.nativeErr) return { ok: false, err: 'Не удалось прочитать хранилище Android. Данные не изменены.' };
   if (!storeSnapPre()) return { ok: false, err: 'Не удалось записать снимок перед заменой. Данные не изменены.' };
   const next = storeApplyGone(storeEnsureIds(typeof fixS === 'function' ? fixS(data) : data));
   STORE_BROKEN = null;
   S = next;
   if (!storePersistCurrent()) {
-    storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ);
+    const rolled = storeRestoreStorage(prev);
+    if (!rolled) return { ok: false, err: 'Не удалось сохранить и откатить данные. Запись заблокирована. Восстановите снимок перед заменой.' };
     return { ok: false, err: 'Не удалось сохранить восстановленные данные. Прежний профиль, карантин и пауза оставлены.' };
   }
   if (typeof saveIndSet === 'function') saveIndSet('saved');
   return { ok: true };
 }
 
-function storeWipeLocal() {
-  const prevS = JSON.parse(JSON.stringify(S));
-  const prevRaw = storeRead(KEY);
-  const prevHold = storeHold();
-  const prevBroken = STORE_BROKEN;
-  const prevQ = storeRead(STORE_Q);
+async function storeWipeLocal() {
+  if (typeof storeHaltSync === 'function') await storeHaltSync();
+  const prev = storeCapturePrev();
   if (!storeHoldSet(true)) return { ok: false, err: 'Не удалось поставить паузу синхронизации. Стирание отменено.' };
   storeBump();
   if (!storeSnapPre()) {
-    storeHoldSet(prevHold);
+    storeHoldSet(prev.hold);
     return { ok: false, err: 'Не удалось сохранить снимок. Стирание отменено.' };
   }
-  if (prevRaw != null && !storeRemove(KEY)) {
-    storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ);
+  if (prev.ls != null && !storeRemove(KEY)) {
+    storeRestoreStorage(prev);
     return { ok: false, err: 'Не удалось очистить локальное хранилище. Профиль оставлен.' };
   }
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
     catch (e) {
-      storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ);
+      storeRestoreStorage(prev);
       return { ok: false, err: 'Не удалось очистить хранилище Android. Профиль и расписание оставлены.' };
     }
     try {
       if (pillRequest('load').state) {
-        storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ);
+        storeRestoreStorage(prev);
         return { ok: false, err: 'Android не подтвердил очистку. Профиль оставлен.' };
       }
     } catch (e) {
-      storeRestoreStorage(prevS, prevRaw, prevBroken, prevHold, prevQ);
+      storeRestoreStorage(prev);
       return { ok: false, err: 'Не удалось проверить очистку Android. Профиль оставлен.' };
     }
   }
@@ -398,7 +509,7 @@ async function storeWipeDisk() {
   if (typeof ydOn !== 'function' || !ydOn()) return { ok: false, err: 'Яндекс Диск не подключён.' };
   const prevHold = storeHold();
   if (!storeHoldSet(true)) return { ok: false, err: 'Не удалось поставить паузу синхронизации. Диск не тронут.' };
-  storeBump();
+  await storeHaltSync();
   try {
     await ydReq('DELETE', YD.api + '?permanently=true&path=' + encodeURIComponent(YD.file)).then(r => { if (r.status !== 404) ydOk(r); });
     const r = await ydReq('GET', YD.api + '?limit=200&fields=_embedded.items.name,_embedded.items.path&path=' + encodeURIComponent(YD.dir));
@@ -450,9 +561,9 @@ function storeBindRecovery() {
     if (!snap || !snap.raw) { toast('Снимка нет'); return; }
     const chk = storeParseText(snap.raw, { source: 'local' });
     if (!chk.ok) { toast(chk.err); return; }
-    confirmChange('Восстановить снимок?', storePreview(chk.data), () => {
-      const r = storeApplyBackup(chk.data);
-      if (!r.ok) { toast(r.err); return; }
+    confirmChange('Восстановить снимок?', storePreview(chk.data), async () => {
+      const r = await storeApplyBackup(chk.data);
+      if (!r.ok) { toast(r.err); render(); return; }
       render(); toast('Снимок восстановлен');
     });
   };
@@ -462,9 +573,9 @@ function storeBindRecovery() {
   if (imp) imp.onclick = () => {
     const chk = storeParseText(document.getElementById('rq-txt').value, { source: 'import' });
     if (!chk.ok) { toast(chk.err); return; }
-    confirmChange('Восстановить копию?', storePreview(chk.data), () => {
-      const r = storeApplyBackup(chk.data);
-      if (!r.ok) { toast(r.err); return; }
+    confirmChange('Восстановить копию?', storePreview(chk.data), async () => {
+      const r = await storeApplyBackup(chk.data);
+      if (!r.ok) { toast(r.err); render(); return; }
       render(); toast('Копия загружена');
     });
   };
