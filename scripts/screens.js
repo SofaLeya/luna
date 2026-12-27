@@ -127,7 +127,7 @@ document.querySelectorAll('[data-tab]').forEach(button => {
 document.getElementById('quick-entry').insertAdjacentHTML('afterbegin',icon('plus'));
 
 function fertileWindow(k, cycle = natural()) {
-  if (S.mode !== 'natural' || !cycle.next) return null;
+  if (S.mode !== 'natural' || !cycle.next || cycle.pending || !cycle.count) return null;
   const interval = Math.floor(diff(cycle.lastStart, k)/cycle.avg);
   const end = add(cycle.next, interval*cycle.avg-14);
   return {start: add(end,-5), end};
@@ -150,7 +150,7 @@ function dashboard(t,pill='',alerts='') {
     ${alerts}
     <div class="dashboard-metrics">
       <button class="metric" id="metric-calendar"><span>${fertile?'Прогноз фертильных дней':'Календарь цикла'}</span>
-        <small>${fertile?'Около '+shortDate(fertile):'Все отметки по дням'}</small>${icon(fertile?'sprout':'calendar','metric-symbol')}</button>
+        <small>${fertile?'Около '+shortDate(fertile)+'<br>Не для контрацепции':'Все отметки по дням'}</small>${icon(fertile?'sprout':'calendar','metric-symbol')}</button>
       <button class="metric" id="metric-care"><span>Забота о себе</span><small>Визиты и важные даты</small>${icon('heart','metric-symbol metric-heart')}</button>
     </div>
     <button class="feeling-card" data-day="${t}"><span><b>Самочувствие за сегодня</b><small>Симптомы, настроение и заметка</small></span>${icon('chevron')}</button>

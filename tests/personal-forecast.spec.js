@@ -255,3 +255,98 @@ test('natural cycle forecasts stay visible beyond 15 cycles without writing futu
   expect(await page.evaluate(()=>predBleed(add(natural().next,28*16+5)))).toBe(false);
   expect(await page.evaluate(()=>Object.keys(S.days))).toEqual(['2026-11-20']);
 });
+
+test('old natural history never rolls an unconfirmed cycle into a new forecast across screens',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-27T12:00:00+03:00'));
+  await page.setViewportSize({width:320,height:780});
+  await page.evaluate(()=>{
+    S.mode='natural';S.days={'2026-03-01':{flow:3,note:'synthetic old start'}};
+    S.ended={'2026-03-01':true};S.plans=[{id:'p',name:'Отпуск',from:'2027-01-03',to:'2027-01-10'}];
+    C().auto=true;C().len=28;C().dur=5;save();render();
+  });
+  const raw=await page.evaluate(()=>localStorage.getItem('luna-v1'));
+  expect(await page.evaluate(()=>({expected:natural().expected,next:natural().next,stale:natural().stale,forecast:forecast(6)}))).toEqual({expected:'2026-03-29',next:null,stale:true,forecast:[]});
+  await expect(page.locator('.hero .hb')).toHaveText('Уточни даты');
+  await expect(page.locator('.hero .hs')).toContainText('Расчётная дата 29 марта уже прошла');
+  await expect(page.locator('.cycle-dial')).toHaveText('—');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+  await expect(page.locator('#metric-calendar')).toContainText('Календарь цикла');
+  await page.locator('[data-tab=stats]').click();
+  await expect(page.locator('.forecast-summary')).toContainText('Пока нет прогноза');
+  await expect(page.locator('[data-disclosure=stats-forecast]')).toContainText('Уточните отметки');
+  await page.locator('[data-tab=cal]').click();
+  await expect(page.locator('.calendar-detail')).not.toContainText('День цикла 302');
+  await page.click('#nm');
+  await expect(page.locator('[data-cal-day="2027-01-03"]')).not.toHaveClass(/\bpred\b/);
+  await expect(page.locator('.d.fertile')).toHaveCount(0);
+  await page.locator('[data-tab=care]').click();
+  await expect(page.locator('.plan-it')).toContainText('Пока нет прогноза для сравнения дат');
+  expect(await page.evaluate(()=>localStorage.getItem('luna-v1'))).toBe(raw);
+  // A real user action restores the anchor and today's accepted 5-day marks.
+  await page.locator('[data-tab=today]').click();await page.locator('[data-start]').click();
+  expect(await page.evaluate(()=>natural().next)).toBe('2027-01-24');
+  expect(await page.evaluate(()=>Array.from({length:5},(_,i)=>S.days[add(today(),i)]?.flow>0))).toEqual([true,true,true,true,true]);
+  expect(await page.evaluate(()=>S.days['2026-03-01'].note)).toBe('synthetic old start');
+});
+test('recent single start uses settings as estimate without inventing fertile days; expired window stays fixed',async({page})=>{
+  await page.evaluate(()=>{
+    S.mode='natural';S.days={'2026-11-01':{flow:3}};S.ended={'2026-11-01':true};C().auto=true;C().len=28;C().dur=5;save();render();
+  });
+  await expect(page.locator('.hero .hs')).toContainText('по настройкам · мало истории');
+  await expect(page.locator('#metric-calendar')).toContainText('Календарь цикла');
+  expect(await page.evaluate(()=>natural().next)).toBe('2026-11-29');
+  await page.clock.setFixedTime(new Date('2026-11-30T12:00:00+03:00'));
+  await page.evaluate(()=>render());
+  expect(await page.evaluate(()=>({next:natural().next,pending:natural().pending,first:forecast(1)[0].k}))).toEqual({next:'2026-11-29',pending:true,first:'2026-11-29'});
+  await expect(page.locator('.hero .hs')).toContainText('окно до 3 декабря');
+  await page.locator('[data-tab=stats]').click();
+  await expect(page.locator('.forecast-summary')).toContainText('Месячные около 29 ноября');
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+03:00'));
+  await page.evaluate(()=>render());
+  await expect(page.locator('.forecast-summary')).toContainText('Пока нет прогноза');
+  expect(await page.evaluate(()=>predBleed('2026-12-27'))).toBe(false);
+});
+test('compatible observed natural history retains the same anchored calendar and analysis estimate',async({page})=>{
+  await page.evaluate(()=>{
+    S.mode='natural';S.days={'2026-09-10':{flow:3},'2026-10-08':{flow:3},'2026-11-05':{flow:3}};
+    S.ended={'2026-09-10':true,'2026-10-08':true,'2026-11-05':true};C().auto=true;C().len=30;C().dur=5;save();render();
+  });
+  await expect(page.locator('.hero .hs')).toContainText('3 декабря');
+  await expect(page.locator('.hero .hs')).toContainText('по истории цикла');
+  await expect(page.locator('#metric-calendar')).toContainText('Прогноз фертильных дней');
+  await expect(page.locator('#metric-calendar')).toContainText('Не для контрацепции');
+  await page.locator('[data-tab=stats]').click();
+  await expect(page.locator('.forecast-summary')).toContainText('Месячные около 3 декабря');
+  await page.locator('[data-tab=cal]').click();
+  await page.locator('.d.fertile:not(.out)').first().click();
+  await expect(page.locator('.calendar-detail')).toContainText('не для контрацепции');
+  await page.click('#nm');
+  await expect(page.locator('[data-cal-day="2026-12-03"]')).toHaveClass(/\bpred\b/);
+  expect(await page.evaluate(()=>predBleed('2026-12-31'))).toBe(true);
+});
+
+test('observed range keeps an elapsed natural estimate while in its window; spotting is not a new start',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-06T12:00:00+03:00'));
+  await page.evaluate(()=>{
+    S.mode='natural';S.days={'2026-09-10':{flow:3},'2026-09-30':{flow:3},'2026-11-09':{flow:3}};
+    S.ended={'2026-09-10':true,'2026-09-30':true,'2026-11-09':true};C().auto=true;C().len=28;C().dur=5;save();render();
+  });
+  // Average 30, observed longest 40. December 9 estimate; window December 19.
+  await page.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'));await page.evaluate(()=>render());
+  expect(await page.evaluate(()=>({next:natural().next,windowEnd:natural().windowEnd,pending:natural().pending}))).toEqual({next:'2026-12-09',windowEnd:'2026-12-19',pending:true});
+  await expect(page.locator('.hero .hs')).toContainText('окно до 19 декабря');
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00+03:00'));
+  await page.evaluate(()=>{S.days[today()]={flow:1};save();render()});
+  expect(await page.evaluate(()=>({stale:natural().stale,next:natural().next,day:shownCycleDay(today())}))).toEqual({stale:true,next:null,day:null});
+});
+
+test('a later recorded start preserves the day number of a longer historical cycle',async({page})=>{
+  await page.evaluate(()=>{
+    S.mode='natural';S.days={'2026-09-01':{flow:3},'2026-10-06':{flow:3},'2026-11-03':{flow:3}};
+    S.ended={'2026-09-01':true,'2026-10-06':true,'2026-11-03':true};C().auto=true;save();render();
+  });
+  expect(await page.evaluate(()=>({avg:natural().avg,day:shownCycleDay('2026-10-05')}))).toEqual({avg:32,day:35});
+  await page.locator('[data-tab=cal]').click();await page.click('#pm');
+  await page.locator('[data-cal-day="2026-10-05"]').click();
+  await expect(page.locator('.calendar-detail')).toContainText('День цикла 35');
+});
