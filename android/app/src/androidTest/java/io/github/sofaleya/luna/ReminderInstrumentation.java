@@ -77,6 +77,12 @@ public class ReminderInstrumentation extends Instrumentation {
         return taken == null ? "{}" : taken.toString();
     }
 
+    private String markedDoseDay(String takenJson) throws Exception {
+        org.json.JSONObject taken = new org.json.JSONObject(takenJson);
+        if (taken.length() != 1) throw new AssertionError("Expected one marked dose: " + takenJson);
+        return taken.keys().next();
+    }
+
     private boolean sameTaken(String before) throws Exception {
         org.json.JSONObject a = new org.json.JSONObject(before);
         org.json.JSONObject b = new org.json.JSONObject(takenSnapshot());
@@ -216,10 +222,11 @@ public class ReminderInstrumentation extends Instrumentation {
                 String day = evaluate(web,"today()").replace("\"","");
                 if (!queued.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing after primary: " + queued);
             } else if ("reopen".equals(phase)) {
-                waitFor(web, "typeof nativeSchedule==='function' && S.days[today()] && S.days[today()].note==='keep'");
+                waitFor(web, "typeof nativeSchedule==='function' && Object.values(S.days||{}).some(d=>d&&d.note==='keep')");
                 evaluate(web, "nativeSchedule()");
                 String items = Notifier.prefs(getTargetContext()).getString("items", "[]");
-                String day = evaluate(web,"today()").replace("\"","");
+                // Timezone/TIME_SET can move civil today(); the delivered dose day stays in taken.
+                String day = markedDoseDay(takenBefore);
                 if (items.contains("\"p"+day+"\""))
                     throw new AssertionError("Primary was requeued after reopen: " + items);
                 if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing: " + items);
@@ -227,7 +234,8 @@ public class ReminderInstrumentation extends Instrumentation {
                 String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
                 if (!delivered.contains("|primary")) throw new AssertionError("Delivery id lost: " + delivered);
             } else if ("snooze".equals(phase)) {
-                String target = new org.json.JSONArray("["+evaluate(web,"doseTarget(today())")+"]").getString(0);
+                String day = markedDoseDay(takenBefore);
+                String target = new org.json.JSONArray("["+evaluate(web,"doseTarget('"+day+"')")+"]").getString(0);
                 android.app.Notification note = posted(target);
                 if (note == null || note.actions == null || note.actions.length < 2)
                     throw new AssertionError("Missing snooze action");
