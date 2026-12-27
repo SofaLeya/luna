@@ -199,3 +199,248 @@ test('офлайн: ошибка Диска не трогает локальны
   await ev(page, `ydSync()`);
   expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('офлайн');
 });
+
+const FULL_PILL = { name: 'Тест', preset: '21p7', active: 21, inactive: 7, type: 'placebo', time: '21:00', packs: ['2026-11-14'], stock: null, skip: {} };
+
+function fakeDisk() {
+  const disk = { file: null, mod: 0, copies: {}, failDelete: false, delayDown: 0 };
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  async function fake(route) {
+    const req = route.request(), u = req.url(), m = req.method();
+    if (/localhost|127\.0\.0\.1/.test(new URL(u).hostname)) return route.continue();
+    if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (u.includes('/upload?')) return route.fulfill({ json: { href: 'https://up.test/x' }, headers: cors });
+    if (u.includes('/download?')) return route.fulfill({ json: { href: 'https://down.test/x' }, headers: cors });
+    if (u.includes('cloud-api') && m === 'DELETE') {
+      if (disk.failDelete) return route.fulfill({ status: 500, json: {}, headers: cors });
+      if (u.includes('luna.json') || decodeURIComponent(u).includes('luna.json')) { disk.file = null; disk.mod = 0; }
+      return route.fulfill({ status: 204, headers: cors });
+    }
+    if (u.includes('cloud-api') && m === 'GET' && (u.includes('luna.json') || decodeURIComponent(u).includes('luna.json')) && !u.includes('/download') && !u.includes('limit=')) {
+      return disk.file == null ? route.fulfill({ status: 404, json: {}, headers: cors }) : route.fulfill({ json: { modified: String(disk.mod) }, headers: cors });
+    }
+    if (u.includes('cloud-api')) return route.fulfill({ status: 201, json: { _embedded: { items: [] } }, headers: cors });
+    if (u.includes('up.test')) { disk.file = req.postData(); disk.mod++; return route.fulfill({ status: 201, headers: cors }); }
+    if (u.includes('down.test')) {
+      if (disk.delayDown) await new Promise(r => setTimeout(r, disk.delayDown));
+      return route.fulfill({ body: disk.file || '', headers: cors });
+    }
+    return route.abort();
+  }
+  return { disk, fake };
+}
+
+async function mockYandex(browser, fake) {
+  const c = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: 'block', timezoneId: 'Europe/Moscow' });
+  await c.clock.setFixedTime(NOW);
+  await c.route('**/*', fake);
+  return c;
+}
+
+test('P1.1: неполная копия, pill:{}, nested null не принимаются; байты в карантине', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={flow:3,sym:[],note:'синтетика'};save()`);
+  const before = await ev(page, `localStorage.getItem('luna-v1')`);
+  await openSync(page);
+  await page.click('.set-nested > summary');
+  for (const bad of ['{"v":1,"pill":{},"days":{}}', '{"v":1,"setup":true,"mode":"pill","pill":{},"days":{}}']) {
+    await page.fill('#imt', bad);
+    await page.click('#imtb');
+    await expect(page.locator('.toast')).toContainText(/неполная|нет схемы|не похоже/i);
+    expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('синтетика');
+  }
+  expect(await ev(page, `storeInspect({v:1,setup:true,mode:'pill',pill:${JSON.stringify(FULL_PILL)},days:{'2026-11-10':null}},{source:'import'}).ok`)).toBeFalsy();
+  expect(await ev(page, `storeInspect({v:1,setup:true,mode:'pill',pill:${JSON.stringify(FULL_PILL)},days:{},plans:[null]},{source:'import'}).ok`)).toBeFalsy();
+  expect(await ev(page, `storeInspect({setup:true,mode:'natural',days:{'2026-11-10':{flow:3}}},{source:'local'}).ok`)).toBeTruthy();
+  expect(await ev(page, `storeInspect({v:1,pill:{},days:{}},{source:'local'}).ok`)).toBeFalsy();
+  expect(await ev(page, `localStorage.getItem('luna-v1')`)).toBe(before);
+
+  const broken = JSON.stringify({ v: 1, setup: true, mode: 'pill', pill: FULL_PILL, days: { '2026-11-10': null }, taken: {}, visits: [], plans: [] });
+  await page.evaluate(raw => localStorage.setItem('luna-v1', raw), broken);
+  await page.reload();
+  await expect(page.locator('#store-recovery')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBe(broken);
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1-quarantine'))).toBe(broken);
+});
+
+test('P1.2: одинаковые legacy ID на двух загрузках и две одинаковые записи', async ({ browser }) => {
+  const seed = {
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01', pill: FULL_PILL,
+    taken: {}, days: { '2026-11-10': { flow: 0, sym: [], note: 'старый' } }, ended: {},
+    visits: [{ date: '2026-10-01', type: 'УЗИ', note: 'архив' }, { date: '2026-10-01', type: 'УЗИ', note: 'архив' }],
+    plans: [{ name: 'поездка', from: '2026-12-01', to: '2026-12-03' }],
+  };
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const c = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: 'block', timezoneId: 'Europe/Moscow' });
+    await c.addInitScript(s => localStorage.setItem('luna-v1', JSON.stringify(s)), seed);
+    const p = await c.newPage();
+    await p.goto('/index.html');
+    await expect(p.locator('.hero')).toBeVisible();
+    ids.push(await p.evaluate(() => ({ v: S.visits.map(x => x.id), p: S.plans[0].id })));
+    await c.close();
+  }
+  expect(ids[0].v).toEqual(ids[1].v);
+  expect(ids[0].p).toBe(ids[1].p);
+  expect(ids[0].v[0]).not.toBe(ids[0].v[1]);
+  expect(ids[0].v[0]).toMatch(/^leg-v-/);
+});
+
+test('P1.2: tombstone не даёт воскреснуть записи при delete-vs-edit, без base и повторном sync', async ({ browser }) => {
+  const { disk, fake } = fakeDisk();
+  const ca = await mockYandex(browser, fake), cb = await mockYandex(browser, fake);
+  const A = await ca.newPage(); await A.goto('/index.html'); await A.fill('#pd', '3'); await A.click('#go');
+  await A.evaluate(`S.visits=[{id:'vx',date:'2026-11-01',type:'УЗИ',note:'A'}];save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => disk.file !== null).toBeTruthy();
+  const B = await cb.newPage(); await B.goto('/index.html');
+  await B.evaluate(`YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => B.evaluate(`(S.visits||[]).some(v=>v.id==='vx')`)).toBeTruthy();
+
+  await A.evaluate(`storeForget('visits',S.visits[0]);S.visits=[];save();ydSet({chg:Date.now()});ydSync()`);
+  await expect.poll(() => A.evaluate(`(S.visits||[]).length`)).toBe(0);
+  await B.evaluate(`S.visits[0].note='правка';ydSet({chg:Date.now()});ydSync()`);
+  await B.evaluate(`ydSync()`);
+  expect(await B.evaluate(`(S.visits||[]).some(v=>v.id==='vx')`)).toBeFalsy();
+  await A.evaluate(`ydSync()`);
+  expect(await A.evaluate(`(S.visits||[]).some(v=>v.id==='vx')`)).toBeFalsy();
+
+  await B.evaluate(`localStorage.removeItem('luna-yd-base');S.visits=[{id:'vx',date:'2026-11-01',type:'УЗИ',note:'старая'}];ydSet({mod:'old',chg:0,sent:0});ydSync()`);
+  await expect.poll(() => B.evaluate(`(S.visits||[]).some(v=>v.id==='vx')`)).toBeFalsy();
+  await ca.close(); await cb.close();
+});
+
+test('P1.3: wipe Диска ставит hold до I/O и не выгружает дневник при meta=null', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  await page.route('**/*', fake);
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'локально'};save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => disk.file !== null).toBeTruthy();
+  const uploaded = disk.file;
+  await ev(page, `storeWipeDisk()`);
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(disk.file).toBeNull();
+  await ev(page, `ydSet({mod:undefined,sent:undefined});ydSync()`);
+  expect(disk.file).toBeNull();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('локально');
+  disk.failDelete = true;
+  disk.file = uploaded; disk.mod = 2;
+  await ev(page, `storeHoldSet(false);storeWipeDisk()`);
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('локально');
+});
+
+test('P1.3: wipe устройства во время sync не даёт pull/push вернуть профиль', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  await page.route('**/*', fake);
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'локально'};save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => disk.file !== null).toBeTruthy();
+  disk.delayDown = 800;
+  await ev(page, `ydSet({mod:'stale'});`);
+  const syncing = page.evaluate(`ydSync()`);
+  await page.waitForTimeout(100);
+  await ev(page, `storeWipeLocal()`);
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(await ev(page, `S.setup`)).toBeFalsy();
+  await syncing;
+  expect(await ev(page, `S.setup`)).toBeFalsy();
+  expect(await ev(page, `S.days['2026-11-10']`)).toBeFalsy();
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+});
+
+test('P1.4: ошибка записи apply и очистки wipe откатывает профиль, карантин и hold', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'живой'};save();storeHoldSet(true)`);
+  const before = await ev(page, `JSON.stringify(S)`);
+  await page.evaluate(() => {
+    const orig = localStorage.setItem.bind(localStorage);
+    window.__setItem = orig;
+    localStorage.setItem = (k, v) => { if (k === 'luna-v1' && String(v).includes('чужое')) throw new DOMException('quota', 'QuotaExceededError'); return orig(k, v); };
+  });
+  const copy = await ev(page, `JSON.stringify({...S, days:{'2026-11-12':{note:'чужое'}}})`);
+  const applied = await ev(page, `storeApplyBackup(${copy})`);
+  expect(applied.ok).toBeFalsy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('живой');
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(await ev(page, `JSON.parse(localStorage.getItem('luna-v1')).days['2026-11-10'].note`)).toBe('живой');
+
+  await page.evaluate(() => {
+    localStorage.setItem = window.__setItem;
+    const orig = localStorage.removeItem.bind(localStorage);
+    localStorage.removeItem = k => { if (k === 'luna-v1') throw new DOMException('fail', 'QuotaExceededError'); return orig(k); };
+  });
+  const wiped = await ev(page, `storeWipeLocal()`);
+  expect(wiped.ok).toBeFalsy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('живой');
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(JSON.parse(before).days['2026-11-10'].note).toBe('живой');
+});
+
+test('P1.4: ошибка Android bridge не подменяет LS и не перезаписывает state', async ({ page }) => {
+  const profile = JSON.stringify({
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01', pill: FULL_PILL,
+    taken: {}, days: { '2026-11-10': { note: 'native' } }, ended: {}, visits: [], plans: [],
+  });
+  await page.addInitScript(raw => {
+    window.addEventListener('load', () => window.postMessage('luna-pill/session', '*'));
+    localStorage.setItem('luna-v1', raw);
+    localStorage.setItem('mock-native', raw);
+    window.AndroidApp = {
+      validPillSession: s => s === 'session', hasPillActions: () => true, setSchedule() {}, notificationsAllowed: () => true, setBars() {},
+      pillStorage(session, op) {
+        if (op === 'load') throw new Error('bridge-down');
+        if (op === 'outstanding') return '{"dates":[]}';
+        return '{}';
+      },
+    };
+  }, profile);
+  await page.goto('/index.html');
+  await expect(page.locator('#store-recovery')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1'))).toBe(profile);
+  expect(await page.evaluate(() => localStorage.getItem('mock-native'))).toBe(profile);
+  expect(await page.evaluate(() => storeBroken())).toBeTruthy();
+});
+
+test('P1.4: отсутствие bridge читает LS; ошибка clear на Android откатывает', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('luna-v1', JSON.stringify({
+      v: 1, setup: true, mode: 'natural', since: '2026-11-01',
+      pill: { name: 'КОК', preset: '21p7', active: 21, inactive: 7, type: 'placebo', time: '21:00', packs: [], stock: null, skip: {} },
+      days: { '2026-11-10': { note: 'ls-only' } }, taken: {}, visits: [], plans: [],
+    }));
+  });
+  await page.goto('/index.html');
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('ls-only');
+
+  const raw = JSON.stringify({
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01', pill: FULL_PILL,
+    taken: {}, days: { '2026-11-10': { note: 'keep' } }, ended: {}, visits: [], plans: [],
+  });
+  const p2 = await page.context().browser().newPage();
+  await p2.addInitScript(state => {
+    window.addEventListener('load', () => window.postMessage('luna-pill/session', '*'));
+    localStorage.setItem('luna-v1', state);
+    localStorage.setItem('mock-native', state);
+    window.__clears = 0;
+    window.AndroidApp = {
+      validPillSession: s => s === 'session', hasPillActions: () => true, setSchedule() {}, notificationsAllowed: () => true, setBars() {},
+      pillStorage(session, op, data) {
+        if (op === 'load') return JSON.stringify({ state: localStorage.getItem('mock-native') });
+        if (op === 'outstanding') return '{"dates":[]}';
+        if (op === 'clear') { window.__clears++; throw new Error('clear-fail'); }
+        const req = JSON.parse(data);
+        localStorage.setItem('mock-native', req.state);
+        return '{}';
+      },
+    };
+  }, raw);
+  await p2.goto('/index.html');
+  await expect(p2.locator('.hero')).toBeVisible();
+  const wipe = await p2.evaluate(() => storeWipeLocal());
+  expect(wipe.ok).toBeFalsy();
+  expect(await p2.evaluate(() => S.days['2026-11-10'].note)).toBe('keep');
+  expect(await p2.evaluate(() => localStorage.getItem('luna-v1'))).toContain('keep');
+  expect(await p2.evaluate(() => localStorage.getItem('mock-native'))).toContain('keep');
+  await p2.close();
+});

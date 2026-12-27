@@ -41,6 +41,7 @@ function saveLocal(){
     const raw=JSON.stringify(S);
     localStorage.setItem(KEY,raw);
     if(localStorage.getItem(KEY)!==raw)throw new Error('verify');
+    if(pillBridge){const back=pillRequest('load').state;if(back!==raw)throw new Error('android-verify')}
     if(typeof storeSnapDaily==='function'&&!storeSnapDaily()){
       toast('Данные записаны, но ежедневный снимок не сохранился');
     }
@@ -1127,7 +1128,7 @@ function openSettings(){
     sh.querySelector('#imtb').onclick=()=>loadText(sh.querySelector('#imt').value,close);
     const snapRestore=kind=>{
       const snap=storeSnapGet(kind);if(!snap||!snap.raw){toast('Снимка пока нет');return}
-      const chk=storeParseText(snap.raw,{loose:true});if(!chk.ok){toast(chk.err);return}
+      const chk=storeParseText(snap.raw,{source:'local'});if(!chk.ok){toast(chk.err);return}
       confirmChange('Восстановить снимок?',storePreview(chk.data),()=>{const r=storeApplyBackup(chk.data);if(!r.ok){toast(r.err);return}close();render();toast('Снимок восстановлен')});
     };
     sh.querySelector('#snap-pre').onclick=()=>snapRestore('pre');
@@ -1322,11 +1323,11 @@ function ydBaseSet(d){try{localStorage.setItem(YD.bkey,JSON.stringify(d))}catch(
   else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'')})();
 function ydLogin(){location.href='https://oauth.yandex.ru/authorize?response_type=token&client_id='+YD.cid+'&redirect_uri='+encodeURIComponent(YD.redir)+'&force_confirm=yes'}
 function ydOff(){try{localStorage.removeItem(YD.key);localStorage.removeItem(YD.bkey)}catch(e){}YD.st='';render()}
-function ydReq(method,url){return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok}}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
+function ydReq(method,url){const ac=YD.ac;return fetch(url,{method,headers:{Authorization:'OAuth '+ydGet().tok},signal:ac&&ac.signal}).then(r=>{if(r.status===401){ydSet({tok:undefined,mod:undefined});YD.msg='Вход в Яндекс устарел, войди заново';throw{code:401}}return r})}
 function ydOk(r){if(!r.ok)throw{code:r.status};return r}
 function ydMeta(){return ydReq('GET',YD.api+'?fields=modified&path='+encodeURIComponent(YD.file)).then(r=>r.status===404?null:ydOk(r).json())}
-function ydDownload(){return ydReq('GET',YD.api+'/download?path='+encodeURIComponent(YD.file)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{credentials:'omit',referrerPolicy:'no-referrer'})).then(r=>ydOk(r).text()).then(t=>{try{return JSON.parse(t)}catch(e){throw{code:'bad'}}})}
-function ydUpload(path,text){return ydReq('GET',YD.api+'/upload?overwrite=true&path='+encodeURIComponent(path)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{method:'PUT',body:new Blob([text],{type:'application/json'})})).then(ydOk)}
+function ydDownload(){const ac=YD.ac;return ydReq('GET',YD.api+'/download?path='+encodeURIComponent(YD.file)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{credentials:'omit',referrerPolicy:'no-referrer',signal:ac&&ac.signal})).then(r=>ydOk(r).text()).then(t=>{try{return JSON.parse(t)}catch(e){throw{code:'bad'}}})}
+function ydUpload(path,text){const ac=YD.ac;return ydReq('GET',YD.api+'/upload?overwrite=true&path='+encodeURIComponent(path)).then(r=>ydOk(r).json()).then(j=>fetch(j.href,{method:'PUT',body:new Blob([text],{type:'application/json'}),signal:ac&&ac.signal})).then(ydOk)}
 async function ydDaily(day){
   await ydReq('PUT',YD.api+'?path='+encodeURIComponent(YD.dir)).then(r=>{if(r.status!==409)ydOk(r)});
   await ydReq('POST',YD.api+'/copy?overwrite=true&from='+encodeURIComponent(YD.file)+'&path='+encodeURIComponent(YD.dir+'/luna-'+day+'.json')).then(ydOk);
@@ -1341,47 +1342,63 @@ const m3prims=a=>Array.isArray(a)&&a.every(x=>x===null||typeof x!=='object');
 function merge3(b,l,r){
   if(m3eq(l,r))return l;if(m3eq(b,l))return r;if(m3eq(b,r))return l;
   if(l===undefined)return r;if(r===undefined)return l;
-  if(m3obj(l)&&m3obj(r)){const bo=m3obj(b)?b:{},o={};for(const k of new Set([...Object.keys(r),...Object.keys(l)])){const v=merge3(bo[k],l[k],r[k]);if(v!==undefined)o[k]=v}return o}
+  if(m3obj(l)&&m3obj(r)){const bo=m3obj(b)?b:{},o={};for(const k of new Set([...Object.keys(r),...Object.keys(l)])){const v=k==='gone'&&typeof storeMergeGone==='function'?storeMergeGone(bo[k],l[k],r[k]):merge3(bo[k],l[k],r[k]);if(v!==undefined)o[k]=v}return o}
   if(m3prims(l)&&m3prims(r)){const bs=m3prims(b)?b.map(String):[],ls=l.map(String),rs=r.map(String),res=[],had={};
     for(const x of [...l,...r]){const k=String(x);if(had[k])continue;had[k]=1;if(bs.includes(k)&&(!ls.includes(k)||!rs.includes(k)))continue;res.push(x)}return res}
   if(Array.isArray(l)&&Array.isArray(r)&&typeof storeMergeList==='function')return storeMergeList(b,l,r);
   return l;
 }
 async function ydPush(){
+  if(typeof storeHold==='function'&&storeHold())return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
+  const gen=typeof storeGen==='function'?storeGen():0;
+  if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
   const chg=ydGet().chg||0;
   await ydUpload(YD.file,JSON.stringify({v:1,app:'luna',savedAt:Date.now(),data:S}));
-  const meta=await ydMeta();ydSet({mod:meta&&meta.modified,sent:chg});ydBaseSet(S);
-  const day=today();if(ydGet().daily!==day){try{await ydDaily(day);ydSet({daily:day})}catch(e){}}
+  if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+  const meta=await ydMeta();if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+  ydSet({mod:meta&&meta.modified,sent:chg});ydBaseSet(S);
+  const day=today();if(ydGet().daily!==day){try{await ydDaily(day);if(typeof storeSyncAlive==='function'&&storeSyncAlive(gen))ydSet({daily:day})}catch(e){}}
 }
 async function ydSync(loud){
   if(!ydOn())return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
   if(typeof storeHold==='function'&&storeHold()){
     if(loud)toast('Синхронизация на паузе: сначала подтвердите восстановление с Диска или сотрите Диск');
     return;
   }
   if(YD.busy){YD.again=true;return}
+  const gen=typeof storeGen==='function'?storeGen():0;
+  YD.ac=typeof AbortController==='function'?new AbortController():null;
   YD.busy=true;YD.st='wait';ydBadge();
   try{
     const m=ydGet(),meta=await ydMeta();
+    if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
     if(meta&&meta.modified!==m.mod){
-      const r=await ydDownload();if(!r||!storeInspect(r.data||r).ok)throw{code:'bad'};
-      if(r.data)r.data=storeInspect(r.data).data;
-      const mine=JSON.parse(JSON.stringify(S));
+      const r=await ydDownload();const chk=r&&storeInspect(r.data||r,{source:'import'});if(!chk||!chk.ok)throw{code:'bad'};
+      if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+      const mine=storeNormProfile(JSON.parse(JSON.stringify(S)));
+      const remote=storeNormProfile(chk.data);
+      const base=m.mod?storeNormProfile(ydBase()||{}):undefined;
       const pending=(m.chg||0)>(m.sent||0);
       const staleCloud=pending&&(r.savedAt||0)<(m.chg||0);
-      let merged=!S.setup?r.data:merge3(m.mod?ydBase():undefined,mine,r.data);
+      let merged=!S.setup?remote:merge3(base,mine,remote);
+      merged=storeApplyGone(storeNormProfile(merged));
       // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
       if(S.setup&&staleCloud){
         for(const k of ['mode','pill','cyc','notif','pet','appearance','symList','compact','blister'])merged[k]=mine[k];
       }
-      if(!m3eq(merged,mine)){S=fixS(merged);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
+      if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+      if(!m3eq(merged,mine)){S=fixS(merged);storeApplyGone(S);saveLocal();saveIndSet('saved');if(!document.querySelector('.sheet-bg'))render()}else if(!S.setup)render()
       ydSet({mod:meta.modified});
-      if(!m3eq(merged,r.data))await ydPush();
+      if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
+      if(!m3eq(merged,remote))await ydPush();
       else ydBaseSet(merged);
     }else if(!meta||(m.chg||0)>(m.sent||0))await ydPush();
+    if(typeof storeSyncAlive==='function'&&!storeSyncAlive(gen))return;
     ydSet({last:Date.now()});YD.st='ok';YD.msg='';if(loud)toast('Синхронизировано ✓');
-  }catch(e){YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):'нет связи с Яндексом';if(loud)toast('Не получилось: '+YD.msg);if(document.getElementById('saveind'))saveIndSet('err',YD.msg||'Ошибка синхронизации')}
-  YD.busy=false;ydBadge();if(YD.again){YD.again=false;ydSync()}
+  }catch(e){if(typeof storeHold==='function'&&storeHold()){YD.st='';YD.msg=''}else{YD.st='err';if(!YD.msg)YD.msg=e&&e.code?('ошибка '+e.code):(e&&e.name==='AbortError'?'синхронизация остановлена':'нет связи с Яндексом');if(loud)toast('Не получилось: '+YD.msg);if(document.getElementById('saveind'))saveIndSet('err',YD.msg||'Ошибка синхронизации')}}
+  YD.busy=false;ydBadge();if(YD.again&&!(typeof storeHold==='function'&&storeHold())){YD.again=false;ydSync()}
 }
 function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';const c=YD.st==='err'?'var(--bad)':YD.st==='wait'?'var(--warn)':'var(--ok)';return `<span style="color:${c}">☁︎</span>`}
 function ydWhen(){const l=ydGet().last;if(!l)return 'ещё не было';const d=new Date(l);return (key(d)===today()?'сегодня':fmt(key(d)))+' в '+d.toTimeString().slice(0,5)}
@@ -1489,7 +1506,7 @@ async function importPC(file,close){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportData(){download('luna-'+today()+'.json',JSON.stringify(S,null,1),'application/json');toast('Копия скачана')}
 function loadText(txt,close){
-  const chk=storeParseText(txt);
+  const chk=storeParseText(txt,{source:'import'});
   if(!chk.ok){toast(chk.err||'Это не похоже на копию Луны');return}
   confirmChange('Восстановить копию?',storePreview(chk.data),()=>{
     const r=storeApplyBackup(chk.data);
