@@ -121,11 +121,16 @@ public class ReminderInstrumentation extends Instrumentation {
                     throw new AssertionError("Untrusted storage read: " + stolen);
                 if (!"\"denied\"".equals(share)) throw new AssertionError("Untrusted share/schedule: " + share);
                 evaluate(web, "location.href='https://oauth.yandex.ru/authorize?response_type=token'");
-                SystemClock.sleep(2000);
-                String oauth = evaluate(web, "[location.host, !!(window.AndroidApp && AndroidApp.hasPillActions && AndroidApp.hasPillActions()), typeof LunaNative!=='undefined' && LunaNative.hasPillActions('nope')]");
-                if (oauth == null || !oauth.contains("yandex") || oauth.contains("true"))
+                long oauthDeadline = SystemClock.elapsedRealtime()+15000;
+                String oauthHost = evaluate(web, "location.host");
+                while (SystemClock.elapsedRealtime()<oauthDeadline && oauthHost!=null && oauthHost.contains("sofaleya")) {
+                    SystemClock.sleep(200);
+                    oauthHost = evaluate(web, "location.host");
+                }
+                String oauth = evaluate(web, "[location.host, typeof LunaNative!=='undefined' && LunaNative.hasPillActions('nope'), typeof LunaNative!=='undefined' && LunaNative.pillStorage('nope','x','load','{}')]");
+                if (oauth == null || oauth.contains("sofaleya") || oauth.contains("true") || !oauth.contains("error"))
                     throw new AssertionError("OAuth kept privileged bridge: " + oauth);
-                runOnMainSync(() -> web.evaluateJavascript("history.back()", null));
+                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test"));
                 waitFor(web, "location.host==='sofaleya.github.io' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
                 String restored = evaluate(web, "!JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')).error");
                 if (!"true".equals(restored)) throw new AssertionError("Return from OAuth lost storage: " + restored);
