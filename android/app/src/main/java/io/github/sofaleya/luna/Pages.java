@@ -5,6 +5,7 @@ import android.net.Uri;
 /** Trusted in-app origins. Yandex stays in the WebView for OAuth, but it is not the app origin. */
 final class Pages {
     static final String HOST = "sofaleya.github.io";
+    static final String ORIGIN = "https://sofaleya.github.io";
 
     static boolean luna(String url) {
         return url != null && luna(Uri.parse(url));
@@ -25,5 +26,9 @@ final class Pages {
     static boolean stayInApp(Uri uri) {
         if (luna(uri)) return true;
         return uri != null && "https".equals(uri.getScheme()) && yandex(uri.getHost());
+    }
+
+    static boolean subframeAllowed(Uri uri) {
+        return luna(uri);
     }
 }

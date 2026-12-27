@@ -93,12 +93,43 @@ public class ReminderInstrumentation extends Instrumentation {
                     @Override public WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
                         return site(req);
                     }
+                    @Override public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest req) {
+                        return production.shouldOverrideUrlLoading(v, req);
+                    }
+                    @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                        production.onPageStarted(v, url, favicon);
+                    }
                     @Override public void onPageFinished(WebView v,String url) { production.onPageFinished(v,url); }
                 });
                 web.loadUrl("https://sofaleya.github.io/luna/?device-test");
             });
             waitFor(web,"typeof S==='object' && typeof nativeSchedule==='function' && !!window.lunaPillSession");
-            if ("seed".equals(phase)) {
+            if ("bridge".equals(phase)) {
+                String trusted = evaluate(web, "AndroidApp.hasPillActions() && AndroidApp.validPillSession(window.lunaPillSession) && !JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')).error");
+                if (!"true".equals(trusted)) throw new AssertionError("Trusted bridge failed: " + trusted);
+                evaluate(web, "window.__iframeProbe='pending';var f=document.createElement('iframe');"
+                    + "f.srcdoc='<script>try{var r=parent.LunaNative.pillStorage(\"nope\",parent.lunaPillSession,\"load\",\"{}\");"
+                    + "parent.LunaNative.shareText(\"nope\",\"leak\");parent.LunaNative.setSchedule(\"nope\",\"[]\");"
+                    + "parent.__iframeProbe=(r&&String(r).indexOf(\"error\")>=0)?\"blocked\":\"leaked\"}catch(e){parent.__iframeProbe=\"blocked\"}<\\/script>';"
+                    + "document.body.appendChild(f);");
+                waitFor(web, "window.__iframeProbe==='blocked' || window.__iframeProbe==='leaked'");
+                String iframe = evaluate(web, "window.__iframeProbe");
+                String stolen = evaluate(web, "LunaNative.pillStorage('nope', window.lunaPillSession, 'load', '{}')");
+                String share = evaluate(web, "LunaNative.shareText('nope','leak'), LunaNative.shareFile('nope','x','text/plain','YQ==',''), 'denied'");
+                if (!"\"blocked\"".equals(iframe)) throw new AssertionError("Iframe probe: " + iframe);
+                if (stolen == null || !stolen.contains("error"))
+                    throw new AssertionError("Untrusted storage read: " + stolen);
+                if (!"\"denied\"".equals(share)) throw new AssertionError("Untrusted share/schedule: " + share);
+                evaluate(web, "location.href='https://oauth.yandex.ru/authorize?response_type=token'");
+                SystemClock.sleep(2000);
+                String oauth = evaluate(web, "[location.host, !!(window.AndroidApp && AndroidApp.hasPillActions && AndroidApp.hasPillActions()), typeof LunaNative!=='undefined' && LunaNative.hasPillActions('nope')]");
+                if (oauth == null || !oauth.contains("yandex") || oauth.contains("true"))
+                    throw new AssertionError("OAuth kept privileged bridge: " + oauth);
+                runOnMainSync(() -> web.evaluateJavascript("history.back()", null));
+                waitFor(web, "location.host==='sofaleya.github.io' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
+                String restored = evaluate(web, "!JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')).error");
+                if (!"true".equals(restored)) throw new AssertionError("Return from OAuth lost storage: " + restored);
+            } else if ("seed".equals(phase)) {
                 // A foreground click must update both the live WebView and its durable snapshot.
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
                     "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");

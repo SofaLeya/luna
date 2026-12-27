@@ -12,6 +12,7 @@ on:
     paths:
       - 'android/**'
       - 'scripts/app.js'
+      - 'scripts/start.js'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -107,3 +108,4 @@ jobs:
             adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell pm grant io.github.sofaleya.luna android.permission.POST_NOTIFICATIONS
             python3 android/tests/reminder-device.py
+            python3 android/tests/privacy-device.py

@@ -107,6 +107,78 @@ final class Notifier {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    static boolean exactAlarmsAllowed(Context c) {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        return c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
+    }
+
+    /** Reminders are local wall-clock times. Recalculate stored epochs after zone or clock changes. */
+    static synchronized void realignLocalTimes(Context c) throws JSONException {
+        JSONArray queue = items(c), next = new JSONArray();
+        String pillTime = pillTime(c);
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject item = queue.getJSONObject(i);
+            long at = localAt(item.optString("id"), pillTime);
+            if (at > 0) item.put("at", at);
+            String key = item.optString("id") + ":" + item.optString("target");
+            if (!seen.add(key)) continue;
+            next.put(item);
+        }
+        commit(prefs(c).edit().putString("items", next.toString()));
+        JSONObject active = object(c, "active");
+        boolean dirty = false;
+        for (java.util.Iterator<String> it = active.keys(); it.hasNext();) {
+            JSONObject record = active.getJSONObject(it.next());
+            // Snooze is a 15-minute duration from the tap, not a wall-clock reminder.
+            if (record.optBoolean("deferred")) continue;
+            if (record.has("wake")) { record.remove("wake"); dirty = true; }
+        }
+        if (dirty) commit(prefs(c).edit().putString("active", active.toString()));
+    }
+
+    private static String pillTime(Context c) {
+        try {
+            String raw = prefs(c).getString("state", null);
+            if (raw == null) return "21:00";
+            String time = new JSONObject(raw).optJSONObject("pill") == null ? null
+                : new JSONObject(raw).getJSONObject("pill").optString("time", "21:00");
+            return time != null && time.matches("([01]\\d|2[0-3]):[0-5]\\d") ? time : "21:00";
+        } catch (JSONException e) {
+            return "21:00";
+        }
+    }
+
+    private static long localAt(String id, String pillTime) {
+        if (id == null) return 0;
+        String date;
+        int hour, minute, plusHours = 0;
+        if (id.startsWith("p2") && id.length() == 12) {
+            date = id.substring(2); hour = hourOf(pillTime); minute = minuteOf(pillTime); plusHours = 2;
+        } else if (id.startsWith("p") && id.length() == 11) {
+            date = id.substring(1); hour = hourOf(pillTime); minute = minuteOf(pillTime);
+        } else if (id.startsWith("l") && id.length() == 11) {
+            date = id.substring(1); hour = 12; minute = 0;
+        } else if (id.startsWith("b") && id.length() == 11) {
+            date = id.substring(1); hour = 10; minute = 0;
+        } else return 0;
+        if (!date.matches("\\d{4}-\\d{2}-\\d{2}")) return 0;
+        String[] parts = date.split("-");
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.YEAR, Integer.parseInt(parts[0]));
+        cal.set(java.util.Calendar.MONTH, Integer.parseInt(parts[1]) - 1);
+        cal.set(java.util.Calendar.DAY_OF_MONTH, Integer.parseInt(parts[2]));
+        cal.set(java.util.Calendar.HOUR_OF_DAY, hour);
+        cal.set(java.util.Calendar.MINUTE, minute);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        if (plusHours != 0) cal.add(java.util.Calendar.HOUR_OF_DAY, plusHours);
+        return cal.getTimeInMillis();
+    }
+
+    private static int hourOf(String time) { return Integer.parseInt(time.substring(0, 2)); }
+    private static int minuteOf(String time) { return Integer.parseInt(time.substring(3, 5)); }
+
     static synchronized void schedule(Context c) {
         try {
             long next = Long.MAX_VALUE;
@@ -119,7 +191,7 @@ final class Notifier {
             }
             AlarmManager am = c.getSystemService(AlarmManager.class);
             if (next == Long.MAX_VALUE) am.cancel(alarm(c));
-            else if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms())
+            else if (exactAlarmsAllowed(c))
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm(c));
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm(c));
         } catch (JSONException e) { throw new IllegalStateException(e); }

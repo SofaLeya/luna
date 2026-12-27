@@ -1272,10 +1272,12 @@ function notifControls(){
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
   let ok=true;try{ok=AndroidApp.notificationsAllowed()}catch(e){}
   const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
+  let exact=true;try{if(AndroidApp.exactAlarmsAllowed)exact=AndroidApp.exactAlarmsAllowed()}catch(e){}
   return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
+  ${exact?'':'<div class="sm" style="color:var(--warn)">Точные будильники Android выключены: напоминание может прийти позже выбранного времени.</div>'}
   ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная по расписанию'):''}
   ${cb('period','За день до месячных')}
-  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна».</div>`;
+  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Если приложение не открывать больше 30 дней, очередь напоминаний закончится до следующего запуска.</div>`;
 }
 function notifBox(){
   if(!APP)return '';
@@ -1294,22 +1296,13 @@ function bindNotif(sh){
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
 /* новая версия apk: раз в день (после 10:00) смотрим номер сборки в Releases и сравниваем со своим */
 function apkCur(){try{return +AndroidApp.versionCode()||0}catch(e){return 0}}
-function apkLatest(){try{return +localStorage.getItem('luna-apklast')||0}catch(e){return 0}}
+function apkLatest(){return 0}
 function apkCheck(force){
-  if(!APP)return;
-  try{const ts=+localStorage.getItem('luna-apkchk')||0,n=new Date();let mk=new Date(n.getFullYear(),n.getMonth(),n.getDate(),10).getTime();if(+n<mk)mk-=864e5;if(ts>=mk&&!force)return;localStorage.setItem('luna-apkchk',String(Date.now()))}catch(e){return}
-  fetch('https://api.github.com/repos/sofaleya/luna/releases/tags/apk').then(r=>r.ok?r.json():null).then(j=>{
-    const m=j&&String(j.body||'').match(/№(\d+)/);if(!m)return;
-    try{localStorage.setItem('luna-apklast',m[1])}catch(e){}
-    if(+m[1]>apkCur()){if(!document.querySelector('.sheet-bg'))render();if(force)toast('Есть новая версия!')}else if(force)toast('У тебя последняя версия ✓')
-  }).catch(()=>{if(force)toast('Не получилось проверить - нет связи')});
+  if(!APP||!force)return;
+  toast('Проверьте обновление Луны в RuStore');
 }
 function apkNote(){
-  if(!APP)return '';const lt=apkLatest();let skip=0;try{skip=+localStorage.getItem('luna-apkskip')||0}catch(e){}
-  if(!lt||lt<=apkCur()||skip>=lt)return '';
-  const synced=ydOn()&&YD.st==='ok';
-  const step1=synced?'<div class="sm">1. Данные уже в Яндекс Диске ✓</div>':`<div class="sm">1. На всякий случай сохрани копию данных:</div><div class="row" style="margin-top:6px"><button class="btn small" id="apkbk">Сохранить копию</button></div>`;
-  return `<div class="alert info"><b>Есть новая версия Луны</b>${step1}<div class="sm" style="margin-top:8px">2. Обновите Луну в RuStore. Удалять приложение не нужно: данные останутся.</div><div class="row"><button class="btn small" id="apklater">Позже</button></div></div>`;
+  return '';
 }
 function apkBind(){
   const b=document.getElementById('apkbk');if(b)b.onclick=exportData;

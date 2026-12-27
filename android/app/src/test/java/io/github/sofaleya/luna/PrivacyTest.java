@@ -62,7 +62,7 @@ public class PrivacyTest {
 
         new BootReceiver().onReceive(context, new Intent(Intent.ACTION_TIME_CHANGED));
         assertNotNull(shadowOf(alarms).getNextScheduledAlarm());
-        assertEquals(items.toString(), Notifier.prefs(context).getString("items", null));
+        assertEquals(1, new org.json.JSONArray(Notifier.prefs(context).getString("items", "[]")).length());
     }
 
     @Test public void futureReminderSurvivesIdleSchedule() throws Exception {

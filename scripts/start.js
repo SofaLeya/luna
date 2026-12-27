@@ -3,7 +3,6 @@
 // Loading each one before app.js means a partial/mixed deployment cannot start the diary.
 const lunaBootScript = document.currentScript;
 const lunaBootBuild = document.querySelector('meta[name="luna-build"]')?.content;
-const lunaBootPaths = ['scripts/screens.js','scripts/calendar.js','scripts/blister.js','scripts/store.js','scripts/app.js'];
 async function loadLunaApp() {
   try {
     const hashes = lunaBootBuild==='development' ? {} : JSON.parse(lunaBootScript.dataset.sri);
@@ -31,16 +30,35 @@ async function loadLunaApp() {
     app.querySelector('button').onclick=()=>location.reload();
   }
 }
-if (window.AndroidApp?.hasPillActions) {
+const lunaBootPaths = ['scripts/screens.js','scripts/calendar.js','scripts/blister.js','scripts/store.js','scripts/app.js'];
+function lunaAcceptSession(session) {
+  if (!session || !window.AndroidApp || !AndroidApp.validPillSession(session)) return false;
+  window.lunaPillSession=session;
+  loadLunaApp();
+  return true;
+}
+function lunaWaitForBridge(then) {
+  if (window.AndroidApp?.hasPillActions) return then();
+  if (!window.LunaNative) return loadLunaApp();
+  let n=0;
+  const id=setInterval(()=>{
+    if (window.AndroidApp?.hasPillActions) { clearInterval(id); then(); }
+    else if (++n>100) { clearInterval(id); loadLunaApp(); }
+  }, 20);
+}
+lunaWaitForBridge(()=>{
+  if (window.LunaHost) {
+    window.LunaHost.onmessage=event=>{
+      if (lunaAcceptSession(typeof event.data==='string'?event.data:'')) window.LunaHost.onmessage=null;
+    };
+    window.LunaHost.postMessage('session');
+    return;
+  }
   function receiveSession(event) {
     if (typeof event.data!=='string' || !event.data.startsWith('luna-pill/')) return;
     const session=event.data.slice('luna-pill/'.length);
-    if (!AndroidApp.validPillSession(session)) return;
+    if (!lunaAcceptSession(session)) return;
     window.removeEventListener('message',receiveSession);
-    window.lunaPillSession=session;
-    loadLunaApp();
   }
   window.addEventListener('message',receiveSession);
-} else {
-  loadLunaApp();
-}
+});
