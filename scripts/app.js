@@ -191,7 +191,11 @@ function predBleed(k,estimate){
 }
 function nextPack(k){const pi=packInfo(k);return pi?add(pi.end,1):null}
 function nextBleedStart(k,estimate){
-  if(S.mode!=='pill')return natural().next;
+  if(S.mode!=='pill'){
+    const n=natural();
+    if(!n.next)return null;
+    return k<=n.next||(n.pending&&k<=n.windowEnd)?n.next:add(n.next,Math.ceil(diff(n.next,k)/n.avg)*n.avg);
+  }
   estimate=estimate||pillBleedEstimate();
   for(let i=0;i<70;i++){
     const x=add(k,i);
@@ -241,11 +245,34 @@ function natural(){
   const personal=!!(C().auto&&h);
   const avg=personal?hist:C().len;
   const lastStart=st[st.length-1]||null;
-  return{avg,len:C().dur,next:lastStart?add(lastStart,avg):null,lastStart,count:h?.count||0,hist,personal};
+  const expected=lastStart?add(lastStart,avg):null;
+  // A calendar estimate is anchored to the last recorded start. Once that
+  // date has passed without a new recorded start, do not invent missed
+  // cycles or roll the anchor forward just to produce a future date.
+  // The estimate can still be within its existing predicted duration or
+  // observed range. Only invalidate it once that window is over.
+  const windowEnd=expected?add(lastStart,Math.max(avg+C().dur-1,personal?h.max:avg)):null;
+  const stale=!!windowEnd&&windowEnd<today();
+  const pending=!!expected&&expected<today()&&!stale;
+  return{avg,len:C().dur,next:stale?null:expected,expected,windowEnd,stale,pending,lastStart,count:h?.count||0,hist,personal};
 }
 function starts(){return episodes().filter(e=>e.max>=2).map(e=>e.start)}
 let _st=null;
 function cycleDay(k,st){st=st||starts();let s=null;for(const x of st){if(x<=k)s=x;else break}return s?diff(s,k)+1:null}
+function shownCycleDay(k,st){
+  const day=cycleDay(k,st);
+  if(S.mode!=='natural'||!day)return day;
+  // A later observed start bounds a historical cycle, even if it was longer
+  // than the current average. Only suppress unbounded days past the estimate.
+  const bounded=(st||starts()).some(start=>start>k&&start<=today());
+  return bounded||day<=natural().avg||episodes().some(e=>e.max>=2&&e.start<=k&&e.end>=k)?day:null;
+}
+function naturalNotice(n=natural()){
+  if(n.stale)return 'Расчётная дата '+fmt(n.expected)+' уже прошла. Последнее начало: '+fmt(n.lastStart)+' '+parse(n.lastStart).getFullYear()+'. Уточните отметки.';
+  if(n.pending)return 'Расчётная дата '+fmt(n.expected)+' прошла, окно до '+fmt(n.windowEnd)+'. Отметьте фактическое начало.';
+  return 'Отметьте начало месячных, чтобы появился прогноз.';
+}
+function naturalBasis(n){return n.personal?'по истории цикла':n.count?'по настройкам':'по настройкам · мало истории'}
 function curPeriod(t){
   const eps=episodes();const e=eps[eps.length-1];
   if(!e||S.ended[e.start])return e&&e.start<=t&&e.end>=t?{e,today:true,day:diff(e.start,t)+1,closed:true}:null;
@@ -256,7 +283,7 @@ function curPeriod(t){
 
 function hero(t){
   const cp=curPeriod(t),D=(n)=>n+' '+plural(n,'день','дня','дней');
-  const day=cycleDay(t);
+  const day=shownCycleDay(t);
   let h=`<div class="hero"><div class="hero-cycle">День цикла <b class="cycle-dial">${day||'—'}</b></div><div class="hk">Месячные</div>`;
   if(cp&&cp.today){
     const next=nextBleedStart(add(cp.e.end,1));
@@ -268,10 +295,9 @@ function hero(t){
     h+=`<div class="hb">${cp.day}-й день?</div><div class="hs">Вчера были. Сегодня ещё идут?</div><div class="row hbtn"><button class="btn main sm2" data-cont>Да, идут</button><button class="btn" data-end>Нет, закончились</button></div><button type="button" class="btn period-remove" data-cancel>Убрать отметки месячных</button>`;
   }else{
     const n=S.mode==='natural'?natural():null;
-    const late=n&&n.next&&n.next<t?diff(n.next,t):0;
     const ns=nextBleedStart(t);
     const pf=S.mode==='pill'?pillHeroForecast(t):null;
-    if(late>0)h+=`<div class="hb">задержка ${D(late)}</div><div class="hs">ждали ${fmtW(n.next)}</div>`;
+    if(n?.stale||n?.pending)h+=`<div class="hb">Уточни даты</div><div class="hs">${naturalNotice(n)}</div>`;
     else if(pf){
       const d=diff(t,pf.date),pi=packInfo(t);
       const status=d===0?'сегодня':d===1?'завтра':d>1?'через '+D(d):'на '+D(-d)+' позже';
@@ -279,8 +305,8 @@ function hero(t){
       const basis=pf.estimate.source==='cycle'?'по истории цикла':pf.estimate.personal?'по истории':'по настройкам';
       h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`;
     }
-    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${n.personal?'<br>по истории цикла':''}</div>`;
-    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
+    else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${'<br>'+naturalBasis(n)}</div>`;
+    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?'<br>'+naturalBasis(n):''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">Нет календарного прогноза</div><div class="hs">расписание без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
     h+=`<div class="period-start-actions"><button type="button" class="btn main sm2" data-start aria-describedby="period-start-hint">Начало месячных</button><p id="period-start-hint">${periodLength()===1?'Отметим только сегодня':'Отметим сегодня и ещё '+D(periodLength()-1)}</p><button type="button" class="btn period-date" data-start-other>${icon('calendar')} Выбрать дату</button></div>`;
@@ -376,15 +402,15 @@ function cycStats(){
   return{rows,avgC:last.length?Math.round(last.reduce((a,r)=>a+r.cyc,0)/last.length):null,avgP:done.length?Math.round(done.reduce((a,r)=>a+r.e.n,0)/done.length):null,nC:last.length};
 }
 function statsView(){
-  const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null;
-  const next=current?{k:current.date}:forecast(1).find(event=>event.t==='p');
+  const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null,n=S.mode==='natural'?natural():null;
+  const next=n?(n.next?{k:n.next}:null):current?{k:current.date}:forecast(1).find(event=>event.t==='p');
   const duration=n=>n+' '+plural(n,'день','дня','дней');
   return `<section class="card cycle-summary"><h2>Мой цикл</h2>
     <div class="stat">
       <div><span>Средняя длина цикла</span><b>${cs.avgC?duration(cs.avgC):'Мало данных'}</b></div>
       <div><span>Средняя длительность месячных</span><b>${cs.avgP?duration(cs.avgP):'Мало данных'}</b></div>
     </div>
-    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong></div>
+    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong>${(n?.stale||n?.pending)?`<small>${naturalNotice(n)}</small>`:n?.next?`<small>${naturalBasis(n)}</small>`:''}</div>
   </section>`+forecastCard()+chronologyCard(cs.rows)+notesCard()+
     disclosure('stats-extra','Дополнительная аналитика',analysisDetails());
 }
@@ -513,6 +539,11 @@ function bleedOwner(k){
   return S.mode==='pill'?pillBleedWindow(k)?.owner||null:null;
 }
 function forecast(n){
+  if(S.mode==='natural'){
+    const cycle=natural();
+    if(!cycle.next)return [];
+    return Array.from({length:n},(_,i)=>({t:'p',k:add(cycle.next,i*cycle.avg)})).filter(e=>e.k<=add(today(),300));
+  }
   const out=[],t=today(),end=add(t,300),estimate=S.mode==='pill'?pillBleedEstimate():null;let prev=predBleed(add(t,-1),estimate),cnt=0;
   for(let k=t;k<=end&&cnt<n;k=add(k,1)){
     const pb=predBleed(k,estimate);
@@ -527,8 +558,8 @@ function forecastCard(){
     ${analysisWeek(event.k,event.t==='p'?'period':'pill')}
     <div class="analysis-week-caption">${event.t==='p'?`Около ${C().dur} д.`:`Начало новой пачки${event.sk?' без перерыва':''}`}</div></div>`);
   return disclosure('stats-forecast','Вперёд',events.length
-    ?`<p class="empty-note">Расчётные даты по текущим записям и схеме.</p>`+previewList('forecast',events,3)
-    :'<p class="empty-note">Пока мало данных для прогноза.</p>',{open:true});
+    ?`<p class="empty-note">Расчётные даты ${S.mode==='natural'?naturalBasis(natural()):'по текущим записям и схеме'}.</p>${S.mode==='natural'&&natural().pending?`<p class="empty-note">${naturalNotice()}</p>`:''}`+previewList('forecast',events,3)
+    :`<p class="empty-note">${S.mode==='natural'?naturalNotice():'Пока мало данных для прогноза.'}</p>`,{open:true});
 }
 function planHits(pl){const d=[];for(let k=pl.from;k<=pl.to;k=add(k,1))if(predBleed(k)||((S.days[k]||{}).flow>1))d.push(k);return d}
 function plansCard(){
@@ -538,7 +569,7 @@ function plansCard(){
   pls.forEach(({p,i})=>{
     const hits=planHits(p);
     h+=`<div class="plan-it"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${esc(p.name||'Важные даты')}</b><div class="mut sm">${fmt(p.from)}${p.to!==p.from?' - '+fmt(p.to):''}</div></div><button class="linkbtn" style="margin:0" data-plan-del="${i}">удалить</button></div>`;
-    if(!hits.length)h+=`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
+    if(!hits.length)h+=S.mode==='natural'&&!natural().next?`<div class="dim sm">Пока нет прогноза для сравнения дат.</div>`:`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
     else{
       h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div><div class="dim sm">Это прогноз, схема приёма не меняется.</div>`;
     }
@@ -749,7 +780,7 @@ function openDay(k){
   const dd=Object.assign({flow:0,sym:[],note:'',mood:'',pads:0,meds:[],w:0,temp:0,sx:false},previous);
   dd.sym=[...(dd.sym||[])];
   dd.meds=[...(dd.meds||[])];
-  const pi=S.mode==='pill'?packInfo(k):null,cd=cycleDay(k);
+  const pi=S.mode==='pill'?packInfo(k):null,cd=shownCycleDay(k);
   const rest=pi&&!pi.active&&P().type==='break';
   let taken=S.taken[k], pillChanged=false;
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
@@ -1192,7 +1223,7 @@ function petSay(t){
   if(pi&&S.taken[t])return{m:'happy',s:pickBy(['Таблетка выпита ✨','Галочка на месте!','Отмечено, молодец 💊','Всё по плану ✨'],seed)};
   const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=3)return{m:'idle',s:`Через ${d} ${plural(d,'день','дня','дней')} могут начаться месячные. Запасы на месте?`}}
   if(h>=23)return{m:'sleep',s:'Пора баиньки 🌙'};
-  const cd=cycleDay(t);
+  const cd=shownCycleDay(t);
   return{m:'idle',s:pickBy([cd?`День цикла ${cd}. Всё спокойно 🌙`:'Привет! 🌙','Я тут 🐾','Как ты сегодня?',h<12?'Доброе утро ☀️':'Хорошего вечера ✨'],seed)};
 }
 /* ---------- приложение для Android (apk): уведомления и цвет полосок ---------- */
