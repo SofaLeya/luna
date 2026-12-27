@@ -248,9 +248,9 @@ function hero(t){
     const left=C().dur-cp.day;
     h+=`<div class="hb">${cp.day}-й день</div><div class="hs">${cp.closed?'Сегодня последний день':next&&next>t?shortDate(next)+' · след. менст.':left>0?'по плану ещё ~'+D(left):'по плану уже должны заканчиваться'}</div>`;
     h+=cp.closed?`<div class="row hbtn"><button class="btn" data-reopen>Нет, ещё идут</button></div>`:`<div class="row hbtn"><button class="btn main" data-end>Завершить месячные</button></div>`;
-    h+=`<button class="linkbtn" data-cancel>Убрать отметки месячных</button>`;
+    h+=`<button type="button" class="btn period-remove" data-cancel>Убрать отметки месячных</button>`;
   }else if(cp){
-    h+=`<div class="hb">${cp.day}-й день?</div><div class="hs">Вчера были. Сегодня ещё идут?</div><div class="row hbtn"><button class="btn main sm2" data-cont>Да, идут</button><button class="btn" data-end>Нет, закончились</button></div><button class="linkbtn" data-cancel>Убрать отметки месячных</button>`;
+    h+=`<div class="hb">${cp.day}-й день?</div><div class="hs">Вчера были. Сегодня ещё идут?</div><div class="row hbtn"><button class="btn main sm2" data-cont>Да, идут</button><button class="btn" data-end>Нет, закончились</button></div><button type="button" class="btn period-remove" data-cancel>Убрать отметки месячных</button>`;
   }else{
     const n=S.mode==='natural'?natural():null;
     const late=n&&n.next&&n.next<t?diff(n.next,t):0;
@@ -262,13 +262,13 @@ function hero(t){
       const status=d===0?'сегодня':d===1?'завтра':d>1?'через '+D(d):'на '+D(-d)+' позже';
       const range=pf.from!==pf.to?' · '+fmtShort(pf.from)+'–'+fmtShort(pf.to):'';
       const basis=pf.estimate.source==='cycle'?'по истории цикла':pf.estimate.personal?'по истории':'по настройкам';
-      h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`;
+      h+=`<div class="hb">${status}</div><div class="hs">~ ${fmtW(pf.date)}${range}<br>${basis}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`;
     }
     else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${n.personal?'<br>по истории цикла':''}</div>`;
-    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · в этой пачке отменены':''}</div>`}
+    else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
     else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">не ожидаются</div><div class="hs">пьёшь без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
-    h+=`<div class="row hbtn"><button class="btn main sm2" data-start>Начало месячных</button></div><div class="dim sm">Сегодня · ${D(periodLength())}</div><button class="linkbtn" data-start-other>Другая дата</button>`;
+    h+=`<div class="period-start-actions"><button type="button" class="btn main sm2" data-start aria-describedby="period-start-hint">Начало месячных</button><p id="period-start-hint">${periodLength()===1?'Отметим только сегодня':'Отметим сегодня и ещё '+D(periodLength()-1)}</p><button type="button" class="btn period-date" data-start-other>${icon('calendar')} Выбрать дату</button></div>`;
   }
   return h+'</div>';
 }
@@ -316,7 +316,7 @@ function todayView(){
     const breakChoice=pi.active&&!pi.skipped&&P().inactive>0&&pi.day>=P().active-1&&!(S.brk||{})[pi.start];
     if(breakChoice){
       const nxt=P().type==='placebo'?'плацебо':'перерыв';
-      h+=`<div class="alert info"><b>${pi.day===P().active?'Сегодня':'Завтра'} последняя активная таблетка</b>Потом ${nxt} и месячные. Делаем перерыв или отменяем месячные?<div class="row"><button class="btn small" data-brk="${pi.start}">Делаю перерыв</button><button class="btn small" data-skip="${pi.start}">🚫 Отменить месячные</button></div></div>`;
+      h+=`<div class="alert info"><b>${pi.day===P().active?'Сегодня':'Завтра'} последняя активная таблетка</b>Дальше по схеме: ${nxt}. Оставить или пропустить?<div class="row"><button class="btn small" data-brk="${pi.start}">По обычной схеме</button><button class="btn small" data-skip="${pi.start}">Пропустить ${nxt}</button></div></div>`;
     }
     return dashboard(t,pillToday(pi,t,breakChoice),h+(typeof blisterMaybeOfferNewPack==='function'?blisterMaybeOfferNewPack(pi,t):'')+apkNote()+softAlerts(t));
   }
@@ -638,7 +638,7 @@ function bindView(){
     const wasEnded=S.ended[e.start];delete S.ended[e.start];save();render();
     toast('Отметки убраны',()=>{for(const k in saved){S.days[k]=S.days[k]||{sym:[],note:''};S.days[k].flow=saved[k]}if(wasEnded)S.ended[e.start]=true;save();render()});
   }});
-  document.querySelectorAll('[data-skip]').forEach(b=>armed(b,()=>{P().skip=P().skip||{};P().skip[b.dataset.skip]=true;save();render();toast('Месячные в этой пачке отменены',()=>{delete P().skip[b.dataset.skip];save();render()})}));
+  document.querySelectorAll('[data-skip]').forEach(b=>armed(b,()=>{P().skip=P().skip||{};P().skip[b.dataset.skip]=true;save();render();toast('Пачка без '+(P().type==='placebo'?'плацебо':'перерыва'),()=>{delete P().skip[b.dataset.skip];save();render()})}));
   document.querySelectorAll('[data-unskip]').forEach(b=>b.onclick=()=>{delete P().skip[b.dataset.unskip];save();render();toast('Перерыв вернулся')});
   document.querySelectorAll('[data-skipnow]').forEach(b=>armed(b,()=>{const t=today(),old=[...P().packs],st=P().stock;startPack(t);toast('Новая пачка с сегодня',()=>{P().packs=old;P().stock=st;save();render()})}));
   const pb=$('#petb');if(pb)pb.onclick=()=>openDesign('pets');apkBind();
@@ -860,8 +860,8 @@ function openHelp(which){
   <p class="dim">Это не замена врачу. Если сомневаешься - звони/пиши гинекологу.</p></div>`;
   const gen=`<h2>Как пользоваться</h2><div class="help">
   <p>💊 <b>Каждый вечер</b> жми "Выпила" на главной. Кольцо показывает всю пачку: розовым - выпитые, красным - пропуски, серым - ${P().type==='break'?'перерыв':'плацебо'}.</p>
-  <p>🩸 <b>Месячные</b>: жми "Начались сегодня", потом каждый день приложение спросит, идут ли ещё. Прошлые дни можно отметить в календаре. Длину цикла и месячных меняй в настройках ⚙︎.</p>
-  <p>🚫 <b>Отменить месячные</b>: на карточке таблеток нажми "Отменить месячные в этой пачке" - после последней активной сразу начнётся новая пачка, без плацебо.</p>
+  <p>🩸 <b>Месячные</b>: жми "Начало месячных", потом каждый день приложение спросит, идут ли ещё. Прошлые дни можно отметить в календаре. Длину цикла и месячных меняй в настройках ⚙︎.</p>
+  <p>💊 <b>Расписание пачки</b>: кнопка "Пропустить плацебо" или "Пропустить перерыв" меняет расписание следующей пачки, но не удаляет отметки месячных.</p>
   <p>📦 <b>Новая пачка</b> начинается сама после последней таблетки. Если начала раньше или позже - открой этот день в календаре и нажми "С этого дня начала новую пачку".</p>
   <p>⏰ <b>Напоминание.</b> ${APP?'Уведомления о таблетке и месячных включаются в настройках ⚙︎ → "Уведомления".':'В браузере Луна не умеет будить телефон, поэтому поставь обычный будильник на '+P().time+'. В приложении для Android (apk) будут настоящие уведомления.'}</p>
   <p>🔒 <b>Данные</b> хранятся на устройстве. Подключите Яндекс Диск в настройках, если нужна синхронизация.</p>
@@ -874,18 +874,18 @@ function packSkipCtrl(pi,t){
   if(P().inactive<1)return '';
   if(pi.skipped){
     return `<div class="pack-skip-bar is-on" role="status">
-      <span class="pack-skip-status">🚫 Месячные отменены</span>
-      <button type="button" class="pack-skip-undo" data-unskip="${pi.start}">Вернуть перерыв</button>
+      <span class="pack-skip-status">Пачка без ${P().type==='placebo'?'плацебо':'перерыва'}</span>
+      <button type="button" class="pack-skip-undo" data-unskip="${pi.start}">Вернуть ${P().type==='placebo'?'плацебо':'перерыв'}</button>
     </div>`;
   }
   if(pi.active){
     const rest=P().type==='placebo'?'плацебо':'перерыв';
     return `<div class="pack-skip-bar">
-      <button type="button" class="pack-skip-chip" data-skip="${pi.start}" title="Пропустить ${rest} и начать новую пачку ${fmt(add(pi.start,P().active))}">🚫 Отменить месячные</button>
+      <button type="button" class="pack-skip-chip" data-skip="${pi.start}" title="Пропустить ${rest} и начать новую пачку ${fmt(add(pi.start,P().active))}">Пропустить ${rest}</button>
     </div>`;
   }
   return `<div class="pack-skip-bar">
-    <button type="button" class="pack-skip-chip" data-skipnow>🚫 Отменить месячные</button>
+    <button type="button" class="pack-skip-chip" data-skipnow>Начать новую пачку сегодня</button>
   </div>`;
 }
 function skipBtn(pi,t){return packSkipCtrl(pi,t)}

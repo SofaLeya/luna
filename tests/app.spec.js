@@ -68,7 +68,7 @@ test('отменить месячные: пачка без плацебо, пр�
   await expect(page.locator('.pack-skip-chip[data-skip]')).toBeVisible();
   await page.click('[data-skip]'); await page.click('[data-skip]');
   await expect(page.locator('.pack-skip-bar.is-on')).toBeVisible();
-  await expect(page.locator('.pack-skip-status')).toContainText('Месячные отменены');
+  await expect(page.locator('.pack-skip-status')).toContainText('Пачка без плацебо');
   const after = await ev(page, 'nextBleedStart(today())');
   expect(after > before).toBeTruthy();
   expect(await ev(page, 'packInfo(today()).len')).toBe(21);
@@ -370,3 +370,46 @@ test('notification targets follow custom schemes, omitted cells and replacement 
   await ev(page,'startPack(today())');
   expect(await ev(page,'doseTarget(today())')).not.toBe(old);
 });
+
+for (const width of [320, 393]) {
+  test('понятные действия месячных и пачки на ширине '+width, async ({page}) => {
+    await page.setViewportSize({width,height:700});
+    await setup(page,{day:8});
+    await ev(page, "Object.assign(P(),{preset:'24p4',active:24,inactive:4,type:'placebo'});S.cyc.dur=5;save();render()");
+    const before = await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days})');
+    const start = page.getByRole('button',{name:'Начало месячных',exact:true});
+    const date = page.getByRole('button',{name:'Выбрать дату',exact:true});
+    const skip = page.getByRole('button',{name:'Пропустить плацебо',exact:true});
+    await expect(start).toBeVisible();
+    await expect(date).toBeVisible();
+    await expect(skip).toBeVisible();
+    await expect(page.locator('#period-start-hint')).toHaveText('Отметим сегодня и ещё 4 дня');
+    await expect(page.locator('.hero [data-skip]')).toHaveCount(0);
+    await expect(page.locator('.pill-card [data-cancel]')).toHaveCount(0);
+    await expect(page.locator('.hero [data-cancel]')).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    for(const action of [start,date]) expect((await action.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await date.click();
+    await expect(page.locator('.period-pick-hint')).toContainText('Выберите первый день');
+    expect(await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days})')).toBe(before);
+    await page.click('[data-tab="today"]');
+    await start.click();
+    await expect(page.locator('.hero [data-cancel]')).toBeVisible();
+    const {pill,taken}=JSON.parse(before);
+    expect(await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken})')).toBe(JSON.stringify({pill,taken}));
+    expect(await ev(page, 'Array.from({length:5},(_,i)=>periodFlow(add(today(),i)))')).toEqual([3,2,2,2,2]);
+    const days=await ev(page,'JSON.stringify(S.days)');
+    await skip.click();
+    await page.click('[data-skip]');
+    await expect(page.locator('.pack-skip-status')).toHaveText('Пачка без плацебо');
+    expect(await ev(page,'JSON.stringify(S.days)')).toBe(days);
+    await page.click('[data-unskip]');
+    expect(await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken})')).toBe(JSON.stringify({pill,taken}));
+    await page.click('[data-cancel]');
+    expect(await ev(page,'JSON.stringify(S.days)')).toBe(days);
+    await page.click('[data-cancel]');
+    await expect(start).toBeVisible();
+    expect(await ev(page, 'Array.from({length:5},(_,i)=>periodFlow(add(today(),i)))')).toEqual([0,0,0,0,0]);
+    expect(await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken})')).toBe(JSON.stringify({pill,taken}));
+  });
+}

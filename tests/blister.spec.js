@@ -291,7 +291,7 @@ test('отмена перерыва 21+7: счётчик, excluded, без taken
   await applyScheme(page, '21p7');
   const takenSnap = await ev(page, 'JSON.stringify(S.taken)');
   await page.click('[data-skip]'); await page.click('[data-skip]');
-  await expect(page.locator('.pack-skip-bar.is-on .pack-skip-status')).toContainText('Месячные отменены');
+  await expect(page.locator('.pack-skip-bar.is-on .pack-skip-status')).toContainText('Пачка без плацебо');
   await expect(page.locator('.pack-skip-undo')).toBeVisible();
   expect(await ev(page, 'packInfo(today()).len')).toBe(21);
   expect(await ev(page, 'packInfo(today()).skipped')).toBeTruthy();
