@@ -90,6 +90,11 @@ function render() {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  if (typeof storeBroken==='function' && storeBroken()) {
+    app.innerHTML = storeRecoveryView();
+    storeBindRecovery();
+    return;
+  }
   if (!S.setup) {
     app.innerHTML = setupView();
     bindSetup();

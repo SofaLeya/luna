@@ -18,10 +18,10 @@ function pillRequest(operation, payload) {
   if (!reply || reply.error) throw new Error('Android storage unavailable');
   return reply;
 }
+function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},gone:{visits:{},plans:{}},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
+function load(){return typeof storeLoadState==='function'?storeLoadState():def()}
+function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),gone:Object.assign({visits:{},plans:{}},o.gone||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let S=load();
-function def(){return{v:1,setup:false,since:null,mode:'pill',pill:{name:'Ярина Плюс',preset:'21p7',active:21,inactive:7,type:'placebo',time:'21:00',packs:[],stock:null,skip:{}},taken:{},days:{},ended:{},plans:[],brk:{},compact:true,visits:[],dism:{},pet:'kitty',notif:{pill:true,again:true,period:true,last:true},cyc:{len:28,auto:true,dur:5,after:2}}}
-function load(){const snapshot=pillBridge ? pillRequest('load').state : null;try{const r=snapshot || localStorage.getItem(KEY);if(r){const o=JSON.parse(r);return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}}catch(e){}return def()}
-function fixS(o){return Object.assign(def(),o,{pill:Object.assign(def().pill,o.pill||{}),cyc:Object.assign(def().cyc,o.cyc||{}),notif:Object.assign(def().notif,o.notif||{}),blister:typeof blisterNormalize==='function'?blisterNormalize(o.blister):o.blister||null})}
 let saveInd={st:'saved',msg:''};
 function saveIndPaint(){
   const el=document.getElementById('saveind');if(!el)return;
@@ -32,9 +32,18 @@ function saveIndPaint(){
 }
 function saveIndSet(st,msg){saveInd={st,msg:msg||''};saveIndPaint()}
 function saveLocal(){
+  if(typeof storeBroken==='function'&&storeBroken()){
+    saveIndSet('err','Профиль в карантине');
+    return false;
+  }
   try{
     nativeSchedule();
-    localStorage.setItem(KEY,JSON.stringify(S));
+    const raw=JSON.stringify(S);
+    localStorage.setItem(KEY,raw);
+    if(localStorage.getItem(KEY)!==raw)throw new Error('verify');
+    if(typeof storeSnapDaily==='function'&&!storeSnapDaily()){
+      toast('Данные записаны, но ежедневный снимок не сохранился');
+    }
     return true;
   }catch(e){
     toast('Не получилось сохранить в браузере - сделай копию в настройках');
@@ -493,7 +502,7 @@ function openVisit(){
   <label class="f" for="vn">Заметка</label><textarea id="vn" placeholder="что сказали, назначения, результаты"></textarea>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
     let tp=VTYPES[0];sh.querySelectorAll('[data-vt]').forEach(b=>b.onclick=()=>{tp=b.dataset.vt;sh.querySelectorAll('[data-vt]').forEach(x=>x.classList.toggle('on',x===b))});
-    sh.querySelector('#ok').onclick=()=>{const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}S.visits=S.visits||[];S.visits.push({date:d,type:tp,note:sh.querySelector('#vn').value.trim()});save();close();toast('Добавлено')};
+    sh.querySelector('#ok').onclick=()=>{const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()});save();close();toast('Добавлено')};
   });
 }
 
@@ -555,7 +564,7 @@ function openPlan(){
   <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label class="f" for="plf">Начало</label><input id="plf" type="date" value="${t}"></div><div style="flex:1"><label class="f" for="plt">Конец</label><input id="plt" type="date" value="${add(t,6)}"></div></div>
   <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
     sh.querySelector('#ok').onclick=()=>{let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
-      S.plans=S.plans||[];S.plans.push({name:sh.querySelector('#pln').value.trim(),from:f,to});save();close();toast('Добавлено')};
+      S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to});save();close();toast('Добавлено')};
   });
 }
 function spark(v){const mn=Math.min(...v),mx=Math.max(...v),r=mx-mn||1,W=300,H=50;const pts=v.map((x,i)=>`${(i/(v.length-1)*W).toFixed(1)},${(H-4-(x-mn)/r*(H-8)).toFixed(1)}`).join(' ');return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:50px;margin-top:10px"><polyline points="${pts}" fill="none" stroke="#ff6fa8" stroke-width="2.5" stroke-linejoin="round"/></svg>`}
@@ -645,9 +654,9 @@ function bindView(){
   document.querySelectorAll('[data-brk]').forEach(b=>b.onclick=()=>{S.brk=S.brk||{};S.brk[b.dataset.brk]=true;save();render();toast('Хорошо, перерыв как обычно')});
   document.querySelectorAll('[data-dism]').forEach(b=>b.onclick=()=>{S.dism=S.dism||{};S.dism[b.dataset.dism]=1;save();render()});
   document.querySelectorAll('[data-vadd]').forEach(b=>b.onclick=openVisit);
-  document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{S.visits.splice(+b.dataset.vdel,1);save();render()}));
+  document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{const i=+b.dataset.vdel;storeForget('visits',S.visits[i]);S.visits.splice(i,1);save();render()}));
   document.querySelectorAll('[data-plan-add]').forEach(b=>b.onclick=()=>openPlan());
-  document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{S.plans.splice(+b.dataset.planDel,1);save();render()}));
+  document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{const i=+b.dataset.planDel;storeForget('plans',S.plans[i]);S.plans.splice(i,1);save();render()}));
   document.querySelectorAll('[data-plan-fix]').forEach(b=>armed(b,()=>{const pl=S.plans[+b.dataset.planFix],f=planFix(pl);if(f&&f.packs.length){P().skip=P().skip||{};f.packs.forEach(x=>P().skip[x]=true);save();render();toast('Месячные отменены в '+f.packs.length+' '+plural(f.packs.length,'пачке','пачках','пачках'))}}));
   const np=$('#newpack');if(np)np.onclick=()=>startPack(today());
   const search=$('#nsearch');
@@ -977,12 +986,19 @@ function openSettings(){
     ${setCard('feel','care','Самочувствие',feelHint(),`<div class="chips" id="syl"></div><div class="row set-add-sym"><input id="sya" aria-label="Название симптома" placeholder="Например, спина"><button class="btn small" id="syb">Добавить</button></div>`)}
     ${setCard('sync','cloud','Синхронизация и копии',syncHint(),`<div id="ydbox">${ydBox()}</div>
       <h4>Копия данных</h4>
+      <div class="dim sm">Скачайте файл и храните его у себя. В копии есть дневник — не отправляйте её в чаты.</div>
       <div class="row"><button class="btn small" id="ex">Скачать копию</button><button class="btn small" id="exc">Скопировать копию</button><button class="btn small" id="im">Загрузить копию</button><input type="file" id="imf" accept=".json,application/json,text/plain" class="hide"></div>
       <details class="set-nested"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
+      <h4>Локальные снимки</h4>
+      <div class="dim sm">Снимки хранятся только на этом устройстве и не зависят от Яндекс Диска.</div>
+      <div class="row" style="margin-top:6px"><button class="btn small" id="snap-pre">Снимок перед заменой</button><button class="btn small" id="snap-day">Ежедневный снимок</button></div>
       <h4>Перенос из «Мой календарь»</h4>
       <div class="dim sm">Там: Настройки → Резервная копия → сохранить на телефон. То, что уже есть в Луне, не сотрётся.</div>
       <div class="row" style="margin-top:6px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>`)}
-    ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div><button class="btn small danger" id="rs" style="margin-top:12px">Стереть всё</button>`)}
+    ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div>
+      <button class="btn small danger" id="rs-local" style="margin-top:12px">Стереть историю на устройстве</button>
+      <button class="btn small danger" id="rs-disk" style="margin-top:8px">Стереть данные на Яндекс Диске</button>
+      <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот.</div>`)}
     ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Данные хранятся на устройстве. Медицинских выводов приложение не делает.</p>'}`)}
   </div>`;
   sheet(html,(sh,close)=>{
@@ -1129,11 +1145,25 @@ function openSettings(){
     sh.querySelector('#open-appearance').onclick=()=>openDesign('appearance',sh);
     sh.querySelector('#pcb').onclick=()=>sh.querySelector('#pcf').click();
     sh.querySelector('#pcf').onchange=e=>importPC(e.target.files[0],close);
-    sh.querySelector('#exc').onclick=()=>{const t=JSON.stringify(S);try{navigator.clipboard.writeText(t).then(()=>toast('Копия в буфере - вставь её себе в Избранное в телеграме'),()=>toast('Не получилось скопировать'))}catch(e){toast('Не получилось скопировать')}};
+    sh.querySelector('#exc').onclick=()=>confirmChange('Скопировать копию?','В буфере будет полный дневник. Не вставляйте его в мессенджеры и общие чаты.',()=>{
+      const t=JSON.stringify(S);try{navigator.clipboard.writeText(t).then(()=>toast('Копия в буфере. Храните её только у себя'),()=>toast('Не получилось скопировать'))}catch(e){toast('Не получилось скопировать')}
+    });
     sh.querySelector('#im').onclick=()=>sh.querySelector('#imf').click();
     sh.querySelector('#imf').onchange=e=>importData(e.target.files[0],close);
     sh.querySelector('#imtb').onclick=()=>loadText(sh.querySelector('#imt').value,close);
-    let rsArm=false;sh.querySelector('#rs').onclick=e=>{if(!rsArm){rsArm=true;e.target.textContent='Точно стереть всё? Нажми ещё раз';setTimeout(()=>{rsArm=false;e.target.textContent='Стереть всё'},4000);return}S=def();persist();close()};
+    const snapRestore=kind=>{
+      const snap=storeSnapGet(kind);if(!snap||!snap.raw){toast('Снимка пока нет');return}
+      const chk=storeParseText(snap.raw,{loose:true});if(!chk.ok){toast(chk.err);return}
+      confirmChange('Восстановить снимок?',storePreview(chk.data),()=>{const r=storeApplyBackup(chk.data);if(!r.ok){toast(r.err);return}close();render();toast('Снимок восстановлен')});
+    };
+    sh.querySelector('#snap-pre').onclick=()=>snapRestore('pre');
+    sh.querySelector('#snap-day').onclick=()=>snapRestore('daily');
+    sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',()=>{
+      const r=storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Диск не тронут.');
+    });
+    sh.querySelector('#rs-disk').onclick=()=>confirmChange('Стереть данные на Яндекс Диске?','Будут удалены luna.json и дневные копии в папке приложения. Данные на этом устройстве останутся.',async()=>{
+      const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
+    });
     refreshHints();
   });
 }
@@ -1195,6 +1225,7 @@ function doseTarget(k, pi=packInfo(k)) {
 }
 function nativeSchedule(){
   if(!APP)return;
+  if(typeof storeBroken==='function'&&storeBroken())return;
   const eligible={};
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{}),out=[],t=today(),now=Date.now();
   const estimate=S.mode==='pill'?pillBleedEstimate():null;
@@ -1339,6 +1370,7 @@ function merge3(b,l,r){
   if(m3obj(l)&&m3obj(r)){const bo=m3obj(b)?b:{},o={};for(const k of new Set([...Object.keys(r),...Object.keys(l)])){const v=merge3(bo[k],l[k],r[k]);if(v!==undefined)o[k]=v}return o}
   if(m3prims(l)&&m3prims(r)){const bs=m3prims(b)?b.map(String):[],ls=l.map(String),rs=r.map(String),res=[],had={};
     for(const x of [...l,...r]){const k=String(x);if(had[k])continue;had[k]=1;if(bs.includes(k)&&(!ls.includes(k)||!rs.includes(k)))continue;res.push(x)}return res}
+  if(Array.isArray(l)&&Array.isArray(r)&&typeof storeMergeList==='function')return storeMergeList(b,l,r);
   return l;
 }
 async function ydPush(){
@@ -1348,12 +1380,18 @@ async function ydPush(){
   const day=today();if(ydGet().daily!==day){try{await ydDaily(day);ydSet({daily:day})}catch(e){}}
 }
 async function ydSync(loud){
-  if(!ydOn())return;if(YD.busy){YD.again=true;return}
+  if(!ydOn())return;
+  if(typeof storeHold==='function'&&storeHold()){
+    if(loud)toast('Синхронизация на паузе: сначала подтвердите восстановление с Диска или сотрите Диск');
+    return;
+  }
+  if(YD.busy){YD.again=true;return}
   YD.busy=true;YD.st='wait';ydBadge();
   try{
     const m=ydGet(),meta=await ydMeta();
     if(meta&&meta.modified!==m.mod){
-      const r=await ydDownload();if(!r||!r.data||!r.data.pill||!r.data.days)throw{code:'bad'};
+      const r=await ydDownload();if(!r||!storeInspect(r.data||r).ok)throw{code:'bad'};
+      if(r.data)r.data=storeInspect(r.data).data;
       const mine=JSON.parse(JSON.stringify(S));
       const pending=(m.chg||0)>(m.sent||0);
       const staleCloud=pending&&(r.savedAt||0)<(m.chg||0);
@@ -1379,7 +1417,10 @@ function ydBox(){
   return `<div class="sm">Яндекс Диск подключён ${ydIcon()}<br><span class="mut">последняя синхронизация: ${ydWhen()}</span>${YD.st==='err'?`<br><span style="color:var(--bad)">${esc(YD.msg)}</span>`:''}</div><div class="row" style="margin-top:8px"><button class="btn small" id="ydnow">Синхронизировать сейчас</button><button class="btn small" id="ydout">Отключить</button></div>`;
 }
 function bindYdBox(sh){const a=sh.querySelector('#ydin'),b=sh.querySelector('#ydnow'),c=sh.querySelector('#ydout');
-  if(a)a.onclick=ydLogin;if(b)b.onclick=()=>ydSync(true);if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались.')})}
+  if(a)a.onclick=ydLogin;if(b)b.onclick=()=>{
+    if(storeHold()){confirmChange('Снять паузу синхронизации?','История на Диске может снова появиться на этом устройстве.',()=>{storeHoldSet(false);ydSync(true)});return}
+    ydSync(true);
+  };if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались.')})}
 function ydBadge(){const b=document.getElementById('ydb');if(b)b.innerHTML=ydIcon();const bx=document.getElementById('ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(bx.closest('.sheet'))}}
 
 /* ---------- код-пароль: хранится только на этом устройстве (хэш) ---------- */
@@ -1473,9 +1514,16 @@ async function importPC(file,close){
 /* ---------- копии и сводка ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportData(){download('luna-'+today()+'.json',JSON.stringify(S,null,1),'application/json');toast('Копия скачана')}
-function loadText(txt,close){try{const o=JSON.parse(txt);if(!o||!o.pill||!o.days)throw 0;S=fixS(o);
-  P().packIds=Object.fromEntries(P().packs.map(start=>[start,newPackId()]));
-  save();close();toast('Копия загружена')}catch(e){toast('Это не похоже на копию Луны')}}
+function loadText(txt,close){
+  const chk=storeParseText(txt);
+  if(!chk.ok){toast(chk.err||'Это не похоже на копию Луны');return}
+  confirmChange('Восстановить копию?',storePreview(chk.data),()=>{
+    const r=storeApplyBackup(chk.data);
+    if(!r.ok){toast(r.err);return}
+    P().packIds=Object.fromEntries((P().packs||[]).map(start=>[start,(P().packIds||{})[start]||newPackId()]));
+    save();if(close)close();render();toast('Копия загружена');
+  });
+}
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
 function doctorSummary(){
   const from=add(today(),-183);const eps=episodes().filter(e=>e.end>=from);
