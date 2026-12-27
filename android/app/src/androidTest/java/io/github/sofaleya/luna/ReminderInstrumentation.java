@@ -71,12 +71,34 @@ public class ReminderInstrumentation extends Instrumentation {
         return target;
     }
 
-    private final class JSONObjectState {
-        boolean takenToday() throws Exception {
-            String raw = Notifier.prefs(getTargetContext()).getString("state", "{}");
-            return new org.json.JSONObject(raw).optJSONObject("taken") != null
-                && new org.json.JSONObject(raw).getJSONObject("taken").length() > 0;
+    private String takenSnapshot() throws Exception {
+        String raw = Notifier.prefs(getTargetContext()).getString("state", "{}");
+        org.json.JSONObject taken = new org.json.JSONObject(raw).optJSONObject("taken");
+        return taken == null ? "{}" : taken.toString();
+    }
+
+    private boolean sameTaken(String before) throws Exception {
+        org.json.JSONObject a = new org.json.JSONObject(before);
+        org.json.JSONObject b = new org.json.JSONObject(takenSnapshot());
+        if (a.length() != b.length()) return false;
+        java.util.Iterator<String> keys = a.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!b.has(key) || !a.get(key).toString().equals(b.get(key).toString())) return false;
         }
+        return true;
+    }
+
+    private String snoozeWake() throws Exception {
+        org.json.JSONObject active = new org.json.JSONObject(
+            Notifier.prefs(getTargetContext()).getString("active", "{}"));
+        java.util.Iterator<String> keys = active.keys();
+        while (keys.hasNext()) {
+            org.json.JSONObject record = active.getJSONObject(keys.next());
+            if (record.optBoolean("deferred") && record.optLong("wake") > 0)
+                return Long.toString(record.getLong("wake"));
+        }
+        return "";
     }
 
     private android.app.Notification posted(String tag) {
@@ -91,6 +113,8 @@ public class ReminderInstrumentation extends Instrumentation {
             try (java.io.InputStream html=getContext().getAssets().open("index.html")) {
                 if (html.read()<0) throw new AssertionError("Missing WebView fixture");
             }
+            String takenBefore = "reopen".equals(phase) || "snooze".equals(phase) || "snooze-keep".equals(phase) ? takenSnapshot() : null;
+            String wakeBefore = "snooze-keep".equals(phase) ? snoozeWake() : null;
             Intent open = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             Activity activity = startActivitySync(open);
             ViewGroup content = activity.findViewById(android.R.id.content);
@@ -181,23 +205,43 @@ public class ReminderInstrumentation extends Instrumentation {
                 waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='mock-token' && ydPending() && ydPending().tok==='pending-mock'");
             } else if ("deliver".equals(phase)) {
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
-                    "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");
+                    "S.days[today()]={note:'keep'};delete S.taken[today()];blisterSyncToPillScheme('test');save();render()");
                 String target=postPill(web, true);
                 long deadline=SystemClock.elapsedRealtime()+30000;
                 while (posted(target)==null && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(100);
                 if (posted(target)==null) throw new AssertionError("Missing pill notification");
                 String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
                 if (!delivered.contains("|primary")) throw new AssertionError("Primary delivery id missing: " + delivered);
+                String queued = Notifier.prefs(getTargetContext()).getString("items", "[]");
+                String day = evaluate(web,"today()").replace("\"","");
+                if (!queued.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing after primary: " + queued);
             } else if ("reopen".equals(phase)) {
                 waitFor(web, "typeof nativeSchedule==='function' && S.days[today()] && S.days[today()].note==='keep'");
                 evaluate(web, "nativeSchedule()");
                 String items = Notifier.prefs(getTargetContext()).getString("items", "[]");
-                if (items.contains("\"p"+evaluate(web,"today()").replace("\"","")+"\""))
+                String day = evaluate(web,"today()").replace("\"","");
+                if (items.contains("\"p"+day+"\""))
                     throw new AssertionError("Primary was requeued after reopen: " + items);
-                if (!items.contains("p2")) throw new AssertionError("Intentional repeat missing: " + items);
-                if (new JSONObjectState().takenToday()) throw new AssertionError("Dose mark changed");
+                if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing: " + items);
+                if (!sameTaken(takenBefore)) throw new AssertionError("Dose mark changed");
                 String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
                 if (!delivered.contains("|primary")) throw new AssertionError("Delivery id lost: " + delivered);
+            } else if ("snooze".equals(phase)) {
+                String target = new org.json.JSONArray("["+evaluate(web,"doseTarget(today())")+"]").getString(0);
+                android.app.Notification note = posted(target);
+                if (note == null || note.actions == null || note.actions.length < 2)
+                    throw new AssertionError("Missing snooze action");
+                note.actions[1].actionIntent.send();
+                long snoozeDeadline = SystemClock.elapsedRealtime()+10000;
+                while (snoozeWake().isEmpty() && SystemClock.elapsedRealtime()<snoozeDeadline) SystemClock.sleep(100);
+                if (snoozeWake().isEmpty()) throw new AssertionError("Snooze wake missing after later action");
+                if (!sameTaken(takenBefore)) throw new AssertionError("Dose mark changed by snooze");
+            } else if ("snooze-keep".equals(phase)) {
+                waitFor(web, "typeof nativeSchedule==='function'");
+                evaluate(web, "nativeSchedule()");
+                if (wakeBefore.isEmpty() || !wakeBefore.equals(snoozeWake()))
+                    throw new AssertionError("Snooze wake changed: " + wakeBefore + " -> " + snoozeWake());
+                if (!sameTaken(takenBefore)) throw new AssertionError("Dose mark changed after snooze");
             } else if ("seed".equals(phase)) {
                 // A foreground click must update both the live WebView and its durable snapshot.
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+

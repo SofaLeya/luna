@@ -39,6 +39,10 @@ adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')
 time.sleep(2)
 
 phase('deliver')
+taken = json.loads(ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
+                   .find("string[@name='state']").text)['taken']
+queued = items()
+assert any(item.get('id', '').startswith('p2') and len(item.get('id', '')) == 12 for item in queued), queued
 adb('shell', 'cmd', 'alarm', 'set-timezone', 'Pacific/Honolulu')
 time.sleep(2)
 try:
@@ -48,6 +52,27 @@ except Exception:
     pass
 time.sleep(2)
 phase('reopen')
+after = json.loads(ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
+                   .find("string[@name='state']").text)
+assert after['taken'] == taken, 'timezone/TIME_SET changed dose marks'
+assert any(item.get('id', '').startswith('p2') and len(item.get('id', '')) == 12 for item in items()), items()
+phase('snooze')
+active = json.loads(ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
+                    .find("string[@name='active']").text)
+wake = next(rec['wake'] for rec in active.values() if rec.get('deferred'))
+try:
+    now = int(adb('shell', 'date', '+%s').strip())
+    adb('shell', 'cmd', 'alarm', 'set-time', str((now - 3600) * 1000))
+except Exception:
+    pass
+time.sleep(2)
+phase('snooze-keep')
+active = json.loads(ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
+                    .find("string[@name='active']").text)
+assert any(rec.get('deferred') and rec.get('wake') == wake for rec in active.values()), active
+after = json.loads(ET.fromstring(adb('shell', 'run-as', APP, 'cat', 'shared_prefs/notif.xml'))
+                   .find("string[@name='state']").text)
+assert after['taken'] == taken, 'snooze/TIME_SET changed dose marks'
 adb('shell', 'am', 'force-stop', APP)
 adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')
 time.sleep(2)
