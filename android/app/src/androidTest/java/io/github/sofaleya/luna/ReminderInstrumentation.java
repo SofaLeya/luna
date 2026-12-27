@@ -166,7 +166,7 @@ public class ReminderInstrumentation extends Instrumentation {
                 waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && S.days[today()].note==='keep'");
                 evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));"+
                     "location.hash='access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600'");
-                waitFor(web, "!!document.getElementById('ydok') && ydOn()===false && location.hash===''");
+                waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='old-mock' && location.hash===''");
                 evaluate(web, "document.getElementById('ydok').click()");
                 waitFor(web, "ydGet().tok==='mock-token' && ydOn()===true && S.days[today()].note==='keep'");
             } else if ("oauth-restart".equals(phase)) {
