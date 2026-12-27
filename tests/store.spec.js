@@ -447,11 +447,10 @@ test('P1.4: отсутствие bridge читает LS; ошибка clear на
 
 test('P1 mixed shell: старый SW + old index/new app без store.js не стирает дневник', async ({ browser }) => {
   test.setTimeout(60000);
-  const { execSync } = require('child_process');
   const fs = require('fs');
   const http = require('http');
   const path = require('path');
-  const old = f => execSync('git show d673a87:' + f);
+  const old = f => fs.readFileSync(path.join(process.cwd(), 'tests/fixtures/d673a87', f));
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
   let mode = 'old';
   const server = http.createServer((req, res) => {
@@ -469,7 +468,7 @@ test('P1 mixed shell: старый SW + old index/new app без store.js не �
   await ctx.clock.setFixedTime(NOW);
   const page = await ctx.newPage();
   await page.goto('/index.html');
-  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!(r && r.active))), { timeout: 15000 }).toBeTruthy();
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBeTruthy();
   const profile = {
     v: 1, setup: true, mode: 'natural', since: '2026-11-01',
