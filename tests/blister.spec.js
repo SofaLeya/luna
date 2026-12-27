@@ -76,7 +76,7 @@ test('быстрое создание из схемы и отсутствие к
   await openPillDetails(page);
   await expect(page.locator('.ring-box .ring')).toHaveCount(0);
   await expect(page.locator('#blister-panel')).toBeVisible();
-  await page.locator('#blister-panel > summary').click();
+  if (!(await page.locator('#blister-panel').evaluate(el => el.open))) await page.locator('#blister-panel > summary').click();
   await expect(page.locator('.blister-wd')).toHaveCount(7);
   await expect(page.locator('.blister-pack')).toBeVisible();
 });
@@ -182,7 +182,7 @@ test('новая упаковка требует подтверждения и �
     save(); render();
   `);
   await openPillDetails(page);
-  await page.locator('#blister-panel > summary').click();
+  if (!(await page.locator('#blister-panel').evaluate(el => el.open))) await page.locator('#blister-panel > summary').click();
   await page.click('#blister-newpack');
   await expect(page.getByRole('heading', { name: 'Начать новую упаковку?' })).toBeVisible();
   await page.locator('.sheet-bg').last().locator('#cn').click();
@@ -214,7 +214,7 @@ test('маленький экран: блистер без горизонтал�
   await setup(page, 5);
   await ev(page, `S.blister = blisterFromCurrentScheme('template'); save(); render();`);
   await openPillDetails(page);
-  await page.locator('#blister-panel > summary').click();
+  if (!(await page.locator('#blister-panel').evaluate(el => el.open))) await page.locator('#blister-panel > summary').click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await expect(page.locator('.blister-pack')).toBeVisible();
   const wd = await page.locator('.blister-wd').first().boundingBox();

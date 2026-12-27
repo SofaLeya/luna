@@ -187,7 +187,7 @@ test('перерыв и плацебо различимы, а отметка д�
   await expect(pill).toContainText('Таблетка 4 из 28 · Активная');
   await expect(pill.locator('.pill-line > small')).toHaveText('Таблетка 4 из 28 · Активная');
   await expect(pill.locator('.pill-time')).toContainText('По плану в 21:00');
-  await expect(pill.locator('.pill-state')).toHaveText('Выпила сегодня');
+  await expect(pill.locator('.pill-state')).toHaveText('Приём не отмечен');
   await expect(pill.locator(panel('pill-details'))).not.toHaveAttribute('open', '');
   await pill.getByRole('button', { name: 'Выпила сегодня', exact: true }).click();
   await expect(pill.locator('.pill-time')).toContainText('принято в 14:00');

@@ -93,6 +93,7 @@ function storeUnwrap(o) {
 function storeDayOk(d) {
   if (!storeLooksObject(d)) return false;
   if (d.flow != null && (typeof d.flow !== 'number' || d.flow < 0 || d.flow > 4)) return false;
+  if (d.noFlow != null && typeof d.noFlow !== 'boolean') return false;
   if (d.sym != null && !Array.isArray(d.sym)) return false;
   if (d.note != null && typeof d.note !== 'string') return false;
   return true;

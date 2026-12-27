@@ -42,7 +42,8 @@ function calendarDetail(focus, now, startsList, cycle, active) {
   const visits = (S.visits||[]).filter(visit=>visit.date===focus);
   const auto = !!(S.autoPeriodDays||{})[focus];
   const status = [
-    day.flow ? (auto ? 'Автоотметка месячных, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : predicted ? 'Прогноз месячных' : '',
+    day.flow ? (auto ? 'Автоотметка месячных, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : day.noFlow===true?'Кровотечение: нет':'',
+    !day.flow&&predicted?'Прогноз месячных':'',
     fertile && !day.flow ? 'Прогноз фертильных дней · не для контрацепции' : '', pill?.label,
     day.mood && `Настроение: ${esc(day.mood)}`,
     day.sym?.length && `Симптомы: ${esc(day.sym.join(', '))}`,
@@ -109,7 +110,7 @@ function calView() {
     const estimate=cycle && fertileWindow(k,cycle);
     const fertile=estimate&&k>=estimate.start&&k<=estimate.end;
     const pill=calendarPill(k,now);
-    const logged=record.note||record.sym?.length||record.mood||record.w||record.temp||record.pads||record.meds?.length||record.sx;
+    const logged=record.noFlow===true||record.note||record.sym?.length||record.mood||record.w||record.temp||record.pads||record.meds?.length||record.sx;
     const plan=(S.plans||[]).some(p=>k>=p.from&&k<=p.to);
     const visit=(S.visits||[]).some(v=>v.date===k);
     const auto=!!(S.autoPeriodDays||{})[k];
@@ -225,14 +226,14 @@ function bindCalendar() {
 }
 function toggleCalendarPeriod(k){
   if(k>today()&&!periodFlow(k)){toast('Будущие дни можно отметить через начало месячных');return}
-  const previous=S.days[k]?S.days[k].flow||0:0;
+  const previous=S.days[k]?S.days[k].flow||0:0,prevNo=S.days[k]?.noFlow===true;
   if(S.autoPeriodDays)delete S.autoPeriodDays[k];
   S.days[k]=S.days[k]||{sym:[],note:''};
-  S.days[k].flow=previous?0:2;
+  S.days[k].flow=previous?0:2;delete S.days[k].noFlow;
   clean(k);save();render();
   toast(previous?'Месячные: отметка снята':'Месячные отмечены',()=>{
     S.days[k]=S.days[k]||{sym:[],note:''};
-    S.days[k].flow=previous;clean(k);save();render();
+    S.days[k].flow=previous;if(prevNo)S.days[k].noFlow=true;clean(k);save();render();
   });
 }
 
@@ -242,7 +243,7 @@ function rangeTap(k){
   let a=calSel.a,b=k;if(b<a)[a,b]=[b,a];
   if(diff(a,b)>14){toast('Слишком длинно - максимум 15 дней');return}
   if(calSel.mode==='add'){
-    for(let x=a,i=0;x<=b;x=add(x,1),i++){if(x>today())break;S.days[x]=S.days[x]||{sym:[],note:''};if(!S.days[x].flow)S.days[x].flow=i<2?3:2}
+    for(let x=a,i=0;x<=b;x=add(x,1),i++){if(x>today())break;S.days[x]=S.days[x]||{sym:[],note:''};if(!S.days[x].flow){S.days[x].flow=i<2?3:2;delete S.days[x].noFlow}}
     const e=episodes().find(e=>e.start<=b&&e.end>=a);if(e&&b<today())S.ended[e.start]=true;
     toast(`Отмечено: ${fmt(a)}${a!==b?' - '+fmt(b):''}`);
   }else{

@@ -411,17 +411,19 @@ function pillToday(pi,t,breakChoice){
   const rest=!pi.active&&P().type==='break';
   const phase=pi.active?'Активная':rest?'Перерыв':'Плацебо';
   const line=`${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}`;
-  const state=rest?'Без таблетки':taken?'Принята':'Выпила сегодня';
+  const state=rest?'Без таблетки':taken?'Принята':'Приём не отмечен';
   const timeLine=rest?'Сегодня без таблетки':`По плану в ${P().time}`;
-  return `<section class="card pill-card" aria-label="Таблетка сегодня">
+  const hasBlister=typeof blisterGet==='function'&&!!blisterGet();
+  return `<section class="card pill-card${hasBlister?' has-blister':''}" aria-label="Таблетка сегодня">
     <div class="pill-today"><div class="pill-today-main">${icon('pill')} <strong>${esc(P().name)}</strong>
       <div class="pill-line"><small>${esc(line)}</small></div>
       <small class="pill-time">${esc(timeLine)}${taken&&!rest?` · ${takenClock(taken)?'принято в '+takenClock(taken):'принято, время неизвестно'}`:''}</small>
       <b class="pill-state">${esc(state)}</b>
     </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила сегодня</button>`}</div>
+    ${hasBlister?blisterBlock(pi,t):''}
     ${disclosure('pill-details','О пачке',`
       ${breakChoice?'':packSkipCtrl(pi,t)}
-      ${typeof blisterBlock==='function'?blisterBlock(pi,t):''}
+      ${hasBlister?blisterActions():typeof blisterBlock==='function'?blisterBlock(pi,t):''}
       ${typeof blisterGet==='function'&&blisterGet()?'':`<div class="ring-box">
       <div class="ring">${ringSVG(pi)}<div class="c"><div class="big">${pi.day}</div><div class="of">день из ${pi.len}</div></div></div>`}
       <div class="minis">
@@ -716,6 +718,7 @@ function periodFlow(k){return S.days[k]?.flow||0}
 function periodSet(k,flow){
   S.days[k]=S.days[k]||{sym:[],note:''};
   S.days[k].flow=flow;
+  if(flow)delete S.days[k].noFlow;
   if(!flow&&typeof clean==='function')clean(k);
 }
 function periodStartAt(start){
@@ -724,7 +727,7 @@ function periodStartAt(start){
   const count=periodLength();
   for(let i=0;i<count;i++){
     const k=add(start,i);
-    if(periodFlow(k))continue; // never overwrite a manual intensity
+    if(periodFlow(k)||(k!==start&&S.days[k]?.noFlow===true))continue; // keep manually marked days
     periodSet(k,i===0?3:2);
     S.autoPeriodDays[k]=start;
   }
@@ -798,7 +801,8 @@ function bindView(){
     const i=+b.dataset.vdel,item=S.visits[i];
     confirmChange('Удалить визит?','Запись исчезнет из дневника.',()=>{
       if(!item)return;
-      storeForget('visits',item);S.visits.splice(i,1);save();render();
+      if(!commitS(()=>{const idx=S.visits.findIndex(v=>v.id===item.id);if(idx>=0){storeForget('visits',S.visits[idx]);S.visits.splice(idx,1)}}))return;
+      draftClear('visit',item.id);render();
     });
   });
   document.querySelectorAll('[data-plan-add]').forEach(b=>b.onclick=()=>openPlan());
@@ -807,7 +811,8 @@ function bindView(){
     const i=+b.dataset.planDel,item=S.plans[i];
     confirmChange('Удалить важные даты?','Запись исчезнет из дневника.',()=>{
       if(!item)return;
-      storeForget('plans',item);S.plans.splice(i,1);save();render();
+      if(!commitS(()=>{const idx=S.plans.findIndex(p=>p.id===item.id);if(idx>=0){storeForget('plans',S.plans[idx]);S.plans.splice(idx,1)}}))return;
+      draftClear('plan',item.id);render();
     });
   });
   document.querySelectorAll('[data-open-visit]').forEach(b=>b.onclick=()=>{changeTab('care');openVisit(b.dataset.openVisit)});
@@ -849,13 +854,13 @@ function frequentSyms(all,selected){
 }
 function medNames(){const c={};Object.values(S.days).forEach(d=>(d.meds||[]).forEach(m=>c[m.n]=(c[m.n]||0)+1));return Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,8)}
 function symList(){return Array.isArray(S.symList)?S.symList:SYM}
-const DAY_FIELDS=new Set(['flow','sym','note','mood','w','temp','pads','meds','sx']);
+const DAY_FIELDS=new Set(['flow','noFlow','sym','note','mood','w','temp','pads','meds','sx']);
 function clean(k){
   const d=S.days[k];if(!d)return;
   if(d.meds&&!d.meds.length)delete d.meds;
   if(!d.pads)delete d.pads;
   if(!d.sx)delete d.sx;
-  if(!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
+  if(d.noFlow!==true&&!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
 }
 function markPill(k){
   if(k>today()){toast('Будущий приём можно только запланировать');return}
@@ -956,7 +961,7 @@ function openDay(k){
   const future=k>today();
   let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged), flowPicked=!!(draft&&draft.flowPicked);
   const auto=!!(S.autoPeriodDays||{})[k];
-  const flowShown=flowPicked||(!!previous.flow&&!auto);
+  const flowShown=flowPicked||(!auto&&(!!previous.flow||previous.noFlow===true));
   const allSym=[...symList(),...dd.sym.filter(x=>!symList().includes(x))];
   const freq=frequentSyms(allSym,dd.sym);
   const restSym=allSym.filter(s=>!freq.includes(s));
@@ -1004,7 +1009,7 @@ function openDay(k){
       button.classList.toggle('on',active);button.setAttribute('aria-pressed',active);
     };
     const select=(selector,active)=>sh.querySelectorAll(selector).forEach(b=>updatePressed(b,active(b)));
-    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;flowPicked=true;select('[data-f]',x=>x===b);persist()});
+    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;flowPicked=true;select('[data-f]',x=>x===b);field('#day-flow-state').textContent='Выбрано: '+FLOW[dd.flow];persist()});
     sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads;persist()});
     const medList=field('#medl');
     const drawMeds=()=>{
@@ -1075,8 +1080,8 @@ function openDay(k){
       for(const [name,defValue] of Object.entries(defaults)){
         if(!m3eq(dd[name],previous[name]??defValue))record[name]=dd[name];
       }
+      if(flowPicked){if(dd.flow===0)record.noFlow=true;else delete record.noFlow;if(S.autoPeriodDays)delete S.autoPeriodDays[k]}
       if(Object.keys(record).length){S.days[k]=record;clean(k)}
-      if(flowPicked&&S.autoPeriodDays)delete S.autoPeriodDays[k];
       if(pillChanged){
         if(k>today()){toast('Будущий приём можно только запланировать');return}
         if(taken)S.taken[k]=taken;
@@ -1272,6 +1277,8 @@ function openSettings(){
     sh.querySelectorAll('.set-card').forEach(card=>{
       card.addEventListener('toggle',()=>{
         if(!card.open)return;
+        if(card.dataset.sec==='notif')refreshNotifPanel();
+        else clearNotifReturn();
         sh.querySelectorAll('.set-card').forEach(other=>{if(other!==card)other.open=false});
       });
     });
@@ -1426,7 +1433,7 @@ function openSettings(){
       const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
     });
     refreshHints();
-  });
+  },{onClose:clearNotifReturn});
 }
 
 const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false,holdStart:false};
@@ -1539,7 +1546,7 @@ function finishSetup(opts){
         for(let i=0;i<count;i++){
           const k=add(w.last,i);
           if(k>today())break;
-          if((S.days[k]||{}).flow)continue;
+          if((S.days[k]||{}).flow||S.days[k]?.noFlow===true)continue;
           S.days[k]=S.days[k]||{sym:[],note:''};
           S.days[k].flow=i===0?3:2;
           S.autoPeriodDays[k]=w.last;
@@ -1654,9 +1661,37 @@ function notifControls(){
 }
 function notifBox(){
   if(!APP)return '';
-  return `${apkBlock()}<h4>🔔 Уведомления</h4>${notifControls()}`;
+  return `${apkBlock()}<h4>🔔 Уведомления</h4><div class="notif-panel-body">${notifControls()}</div>`;
+}
+function openNotifSheet(){
+  if(!APP)return;
+  sheet(`<h2>Напоминания</h2>${notifBox()}`,sh=>{sh.classList.add('notif-sheet');bindNotif(sh)},{onClose:clearNotifReturn});
+}
+function notifPanelBody(sh){return sh?.querySelector('.set-card[data-sec="notif"] .set-body, .notif-panel-body')}
+const NOTIF_RETURN='luna-notif-return';
+function rememberNotifReturn(sh){try{sessionStorage.setItem(NOTIF_RETURN,JSON.stringify({at:Date.now(),view:sh.classList.contains('notif-sheet')?'bell':'settings'}))}catch(e){}}
+function clearNotifReturn(){try{sessionStorage.removeItem(NOTIF_RETURN)}catch(e){}}
+function restoreNotifPanel(){
+  let mark=null;try{mark=JSON.parse(sessionStorage.getItem(NOTIF_RETURN));clearNotifReturn()}catch(e){clearNotifReturn()}
+  const at=mark?.at||0;
+  if(APP&&S.setup&&at&&Date.now()-at>=0&&Date.now()-at<5*60000&&!$('.lock')&&!$('.sheet-bg')){
+    if(mark.view==='bell'){openNotifSheet();return}
+    openSettings();
+    const card=$('.settings-sheet .set-card[data-sec="notif"]');if(card)card.open=true;
+  }
+}
+function refreshNotifPanel(){
+  if(!APP)return;
+  const sh=$('.notif-sheet,.settings-sheet'),body=notifPanelBody(sh);
+  if(!body)return;
+  const hint=sh.querySelector('[data-hint="notif"]');if(hint)hint.textContent=notifHint();
+  const state=JSON.stringify([notifAccess(),S.mode,P().time,S.notif]);
+  if(body.dataset.notifState===state)return;
+  body.innerHTML=notifControls();body.dataset.notifState=state;bindNotif(sh);
 }
 function bindNotif(sh){
+  const body=notifPanelBody(sh);
+  if(body)body.dataset.notifState=JSON.stringify([notifAccess(),S.mode,P().time,S.notif]);
   const c=sh.querySelector('#apkchk');if(c)c.onclick=()=>apkCheck(true);
   sh.querySelectorAll('[data-nf]').forEach(c=>c.onchange=()=>{
     const key=c.dataset.nf,prev=!!(S.notif||{})[key];
@@ -1664,9 +1699,9 @@ function bindNotif(sh){
     save({msg:'Уведомления сохранены',undo:()=>{S.notif=Object.assign({},S.notif||{},{[key]:prev});c.checked=prev;save()}});
     const hint=sh.querySelector('[data-hint="notif"]');if(hint)hint.textContent=notifHint();
   });
-  const a=sh.querySelector('#nfask');if(a)a.onclick=()=>{try{AndroidApp.askNotifications()}catch(e){}toast('Подтверди в окне Android')};
-  const ch=sh.querySelector('#nfchan');if(ch)ch.onclick=()=>{try{AndroidApp.openNotificationSettings()}catch(e){try{AndroidApp.askNotifications()}catch(x){}}toast('Открой канал уведомлений Луны')};
-  const ex=sh.querySelector('#nfexact');if(ex)ex.onclick=()=>{try{AndroidApp.openExactAlarmSettings()}catch(e){}toast('Разреши точные будильники в Android')};
+  const a=sh.querySelector('#nfask');if(a)a.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.askNotifications()}catch(e){}toast('Подтверди в окне Android')};
+  const ch=sh.querySelector('#nfchan');if(ch)ch.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.openNotificationSettings()}catch(e){try{AndroidApp.askNotifications()}catch(x){}}toast('Открой канал уведомлений Луны')};
+  const ex=sh.querySelector('#nfexact');if(ex)ex.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.openExactAlarmSettings()}catch(e){}toast('Разреши точные будильники в Android')};
 }
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
 /* новая версия apk: раз в день (после 10:00) смотрим номер сборки в Releases и сравниваем со своим */
@@ -1935,7 +1970,7 @@ async function importPC(file,close){
         for(const p of per){
           const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
           const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
-          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow){S.days[k].flow=i<2?3:2;S.autoPeriodDays=S.autoPeriodDays||{};S.autoPeriodDays[k]=st}}
+          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow&&S.days[k].noFlow!==true){S.days[k].flow=i<2?3:2;S.autoPeriodDays=S.autoPeriodDays||{};S.autoPeriodDays[k]=st}}
           if(add(st,len-1)<t)S.ended[st]=true;
         }
         for(const n of (notes||[])){
@@ -2021,7 +2056,8 @@ function refreshDailyView() {
   renderedDay=day;
   render();
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDailyView()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshDailyView();refreshNotifPanel()}});
+window.addEventListener('focus',refreshNotifPanel);
 setInterval(refreshDailyView,60000);
 const ACT=(()=>{const a=new URLSearchParams(location.search).get('a');if(a){try{history.replaceState(null,'',location.pathname)}catch(e){}}return a})();
 function runAct(){if(!ACT||!S.setup)return;const t=today();
@@ -2033,7 +2069,7 @@ render();
 if(!storeShellMissing()){ydSync();setInterval(()=>ydSync(),5*60000)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{if(!storeShellMissing())nativeSchedule();if(!storeShellMissing()&&!storeBroken()&&pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();if(!storeShellMissing())ydSync()}});
 if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash()){runAct();ydMaybeConfirm()}nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
-if(!storeShellMissing()&&!storeBroken()&&saveInd.st!=='err')storeUpdateBootFinish();
+if(!storeShellMissing()&&!storeBroken()){restoreNotifPanel();if(saveInd.st!=='err')storeUpdateBootFinish();}
 window.lunaBeforeUpdate=async({build,phase})=>{
   window.lunaUpdateGuardMessage='';
   if(!['before-activate','before-reload'].includes(phase)||storeShellMissing()||storeBroken())return false;
