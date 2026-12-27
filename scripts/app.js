@@ -1402,7 +1402,7 @@ async function ydSync(loud){
         merged=storeApplyGone(storeNormProfile(merged,base||mine));
         if(typeof storeGoneConflict==='function'&&storeGoneConflict(merged,mine,base)){
           if(loud)toast('Конфликт удаления: запись с другого устройства не восстановлена автоматически');
-          merged=mine;
+          merged=typeof storeResolveGoneConflict==='function'?storeResolveGoneConflict(merged,mine,base):merged;
         }
         // Local settings saved after the cloud snapshot must not be overwritten by stale remote values.
         if(S.setup&&staleCloud){

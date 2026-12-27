@@ -561,6 +561,34 @@ test('P1 IDs: занятый leg-id не дублируется; правка б
   expect(noBase.conflict).toBeTruthy();
 });
 
+test('P1 conflict: правка удалённого визита без ID не должна стирать независимый remote day', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  await page.route('**/*', fake);
+  await setup(page);
+  await ev(page, `S.visits=[{id:'vx',date:'2026-10-01',type:'УЗИ',note:'архив'}];save();YD.cid='x';ydSet({tok:'t'});ydSync()`);
+  await expect.poll(() => disk.file !== null).toBeTruthy();
+  await ev(page, `storeForget('visits',S.visits[0]);S.visits=[];save()`);
+  const uploaded = JSON.parse(disk.file);
+  uploaded.data.visits = [{ date: '2026-10-01', type: 'УЗИ', note: 'правка' }];
+  uploaded.data.days = { ...(uploaded.data.days || {}), '2026-10-11': { note: 'независимый' } };
+  uploaded.savedAt = Date.now();
+  disk.file = JSON.stringify(uploaded);
+  disk.mod++;
+  await ev(page, `localStorage.removeItem('luna-yd-base');ydSet({mod:'old'});ydSync()`);
+  await expect.poll(() => page.evaluate(() => YD.st)).not.toBe('wait');
+  const localDay = await ev(page, `S.days['2026-10-11'] && S.days['2026-10-11'].note`);
+  const localVisit = await ev(page, `(S.visits||[]).length`);
+  const remoteNow = JSON.parse(disk.file);
+  const remoteDay = remoteNow.data && remoteNow.data.days && remoteNow.data.days['2026-10-11'] && remoteNow.data.days['2026-10-11'].note;
+  expect(localVisit).toBe(0);
+  expect(await ev(page, `!!S.gone.visits.vx`)).toBeTruthy();
+  expect(localDay).toBe('независимый');
+  expect(remoteDay).toBe('независимый');
+  await ev(page, `ydSync()`);
+  expect(await ev(page, `S.days['2026-10-11'].note`)).toBe('независимый');
+  expect(await ev(page, `(S.visits||[]).length`)).toBe(0);
+});
+
 test('P1 валидация: packs:null, packs строкой, невозможная дата и time:123 в карантине; старые профили открываются', async ({ page }) => {
   await page.goto('/index.html');
   const bad = [

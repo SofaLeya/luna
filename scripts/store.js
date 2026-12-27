@@ -285,6 +285,28 @@ function storeGoneConflict(merged, local, base) {
   }
   return false;
 }
+function storeResolveGoneConflict(merged, local, base) {
+  const out = JSON.parse(JSON.stringify(merged || {}));
+  const refs = Object.assign({}, (local && local.goneRef && local.goneRef.visits) || {}, (out.goneRef && out.goneRef.visits) || {});
+  const gone = Object.assign({}, (local && local.gone && local.gone.visits) || {}, (out.gone && out.gone.visits) || {});
+  const localIds = new Set(((local && local.visits) || []).map(v => v && v.id).filter(Boolean));
+  const baseVisits = (base && base.visits) || [];
+  const drop = new Set();
+  for (const id of Object.keys(gone)) {
+    if (localIds.has(id)) continue;
+    const ref = refs[id] || baseVisits.find(v => v && v.id === id);
+    if (!ref) continue;
+    (out.visits || []).forEach(v => {
+      if (v && v.date === ref.date && v.type === ref.type && !localIds.has(v.id)) drop.add(v);
+    });
+  }
+  out.visits = (out.visits || []).filter(v => !drop.has(v));
+  out.gone = out.gone || { visits: {}, plans: {} };
+  out.gone.visits = Object.assign({}, gone, out.gone.visits || {});
+  out.goneRef = out.goneRef || { visits: {}, plans: {} };
+  out.goneRef.visits = Object.assign({}, refs, out.goneRef.visits || {});
+  return out;
+}
 
 function storeItemKey(x) {
   if (!x || typeof x !== 'object') return 'x:' + String(x);
