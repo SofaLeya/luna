@@ -23,6 +23,10 @@ def items():
     return json.loads(node.text if node is not None and node.text else '[]')
 
 
+# After reboot the emulator is often UTC. Pin Moscow so a civil-date split
+# after 21:00 UTC cannot make today() jump between setup and delivery.
+adb('shell', 'cmd', 'alarm', 'set-timezone', 'Europe/Moscow')
+time.sleep(1)
 phase('bridge')
 phase('oauth-restart')
 before = items()

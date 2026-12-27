@@ -105,7 +105,7 @@ test('будущий приём остаётся планом на календ�
   await page.click('[data-bw="quick"]');
   await page.click('#bsave');
   if (!(await details.evaluate(el => el.open))) await details.locator('summary').first().click();
-  await page.locator('#blister-panel > summary').click();
+  if (!(await page.locator('#blister-panel').evaluate(el => el.open))) await page.locator('#blister-panel > summary').click();
   await page.locator('[data-blister-date="2026-12-29"]').click({ force: true });
   expect(await page.evaluate(() => S.taken['2026-12-29'])).toBeFalsy();
   await page.click('[data-mark]');

@@ -27,7 +27,8 @@ test.beforeAll(async()=>{
   }
   const legacy=join(tmp,'legacy');
   await mkdir(legacy);await cp(join(ROOT,'tests/fixtures/d673a87'),legacy,{recursive:true});
-  for(const entry of ['manifest.webmanifest','assets','styles',...(await readdir(ROOT)).filter(n=>/^icon-.*\.png$/.test(n))])await cp(join(ROOT,entry),join(legacy,entry),{recursive:true});
+  for(const entry of ['manifest.webmanifest','assets',...(await readdir(ROOT)).filter(n=>/^icon-.*\.png$/.test(n))])await cp(join(ROOT,entry),join(legacy,entry),{recursive:true});
+  await cp(join(ROOT,'tests/fixtures/d673a87/styles'),join(legacy,'styles'),{recursive:true});
   const oldBuild='d673a87d6f66375d9c0216c4160588f9b0126ca6';
   await writeFile(join(legacy,'index.html'),(await readFile(join(legacy,'index.html'),'utf8')).replace('name="luna-build" content="development"',`name="luna-build" content="${oldBuild}"`));
   await writeFile(join(legacy,'version.txt'),oldBuild+'\n');builds.legacy=legacy;

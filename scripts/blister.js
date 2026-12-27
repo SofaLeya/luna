@@ -1,7 +1,7 @@
 /* Виртуальный блистер: только визуал + S.taken. Медицинскую схему не меняет. */
 const BLISTER_ACTIVE = '#e8b4a0';
 const BLISTER_PLACEBO = '#f0ebe6';
-const BLISTER_KEY = 'luna-ui-blister-open';
+const BLISTER_KEY = 'luna-ui-blister-home-open';
 const BLISTER_WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
 function blisterNormalize(b) {
@@ -117,7 +117,7 @@ function blisterStats(pi) {
 }
 
 function blisterOpenPref() {
-  try { return localStorage.getItem(BLISTER_KEY) === '1'; } catch (e) { return false; }
+  try { return localStorage.getItem(BLISTER_KEY) !== '0'; } catch (e) { return true; }
 }
 function blisterOpenPrefSet(v) {
   try { localStorage.setItem(BLISTER_KEY, v ? '1' : '0'); } catch (e) {}
@@ -150,7 +150,7 @@ function blisterGridHtml(pi, t, {
 } = {}) {
   const b = blisterGet();
   if (!b || !pi) return '';
-  const cols = b.cols;
+  const cols = onDraft ? b.cols : Math.min(b.cols,7);
   const stats = blisterStats(pi);
   const days = blisterWeekdays(pi, cols);
   const takenMap = draftTaken || S.taken;
@@ -213,14 +213,18 @@ function blisterBlock(pi, t) {
       </summary>
       <div class="blister-panel-body">
         ${blisterGridHtml(pi, t, { interactive: true, showMeta: false })}
-        <div class="blister-actions row">
-          <button type="button" class="btn small" id="blister-history">Прошлые дни</button>
-          <button type="button" class="btn small" id="blister-edit">Изменить вид</button>
-          <button type="button" class="btn small" id="blister-newpack">Новая упаковка</button>
-        </div>
+
       </div>
     </details>
   </div>`;
+}
+
+function blisterActions(){
+  return `<div class="blister-actions row">
+          <button type="button" class="btn small" id="blister-history">Прошлые дни</button>
+          <button type="button" class="btn small" id="blister-edit">Изменить вид</button>
+          <button type="button" class="btn small" id="blister-newpack">Новая упаковка</button>
+        </div>`;
 }
 
 function blisterMarkRetrospective(k) {

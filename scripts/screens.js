@@ -114,7 +114,7 @@ function render() {
   app.innerHTML = header + {today:todayView, cal:calView, care:careView, stats:statsView}[tab]();
   $('#set').onclick = openSettings;
   const notifications = $('#notifications');
-  if (notifications) notifications.onclick = () => sheet(`<h2>Напоминания</h2>${notifBox()}`, bindNotif);
+  if (notifications) notifications.onclick = openNotifSheet;
   bindView();
   bindDisclosures(app);
   if (tab==='cal') bindCalendar();

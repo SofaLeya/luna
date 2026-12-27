@@ -46,6 +46,15 @@ public class PrivacyTest {
         nm.deleteNotificationChannel(Notifier.CHANNEL);
         nm.createNotificationChannel(new NotificationChannel(Notifier.CHANNEL, "Таблетка и месячные", NotificationManager.IMPORTANCE_NONE));
         assertFalse(Notifier.notificationsAllowed(context));
+        assertTrue(Notifier.notificationsPermissionAllowed(context));
+        assertFalse(Notifier.notificationChannelAllowed(context));
+    }
+
+    @Test public void disabledAppNotificationsKeepChannelSeparate() {
+        shadowOf(context.getSystemService(NotificationManager.class)).setNotificationsEnabled(false);
+        assertFalse(Notifier.notificationsPermissionAllowed(context));
+        assertTrue(Notifier.notificationChannelAllowed(context));
+        assertFalse(Notifier.notificationsAllowed(context));
     }
 
     @Test public void bootTimezoneAndTimeChangeRescheduleStoredAlarms() throws Exception {

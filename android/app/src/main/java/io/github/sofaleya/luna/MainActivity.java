@@ -94,7 +94,11 @@ public class MainActivity extends Activity {
             + "versionCode:function(){return N.versionCode(C)},"
             + "askNotifications:function(){return N.askNotifications(C)},"
             + "notificationsAllowed:function(){return N.notificationsAllowed(C)},"
+            + "notificationsPermissionAllowed:function(){return N.notificationsPermissionAllowed(C)},"
+            + "notificationChannelAllowed:function(){return N.notificationChannelAllowed(C)},"
             + "exactAlarmsAllowed:function(){return N.exactAlarmsAllowed(C)},"
+            + "openNotificationSettings:function(){N.openNotificationSettings(C)},"
+            + "openExactAlarmSettings:function(){N.openExactAlarmSettings(C)},"
             + "setBars:function(h){N.setBars(C,h)},"
             + "shareText:function(t){N.shareText(C,t)}}})();";
     }
@@ -472,6 +476,39 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean exactAlarmsAllowed(String cap) {
             return allowBridge(cap) && Notifier.exactAlarmsAllowed(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean notificationsPermissionAllowed(String cap) {
+            return allowBridge(cap) && Notifier.notificationsPermissionAllowed(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean notificationChannelAllowed(String cap) {
+            return allowBridge(cap) && Notifier.notificationChannelAllowed(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings(String cap) {
+            if (!allowBridge(cap)) return;
+            runOnUiThread(() -> {
+                Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void openExactAlarmSettings(String cap) {
+            if (!allowBridge(cap)) return;
+            runOnUiThread(() -> {
+                Intent i = Build.VERSION.SDK_INT >= 31
+                    ? new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    : new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                if (Build.VERSION.SDK_INT >= 31) i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                else i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
+            });
         }
 
         // цвет статус-бара и навигации под тему приложения (приходит со страницы, например #140a2c)

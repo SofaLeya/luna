@@ -56,15 +56,16 @@ test('отметка таблетки и отмена отметки', async ({ 
 test('отсутствие отметки на 1-й неделе и интимная запись: нейтральное предупреждение', async ({ page }) => {
   await setup(page, { day: 5, prev: false });
   await ev(page, `S.since=add(today(),-10);const y=add(today(),-6);S.days[y]={sym:[],note:'',sx:true};save();render()`);
-  const a = page.locator('.alert.bad').first();
-  await expect(a).toContainText('Не отмечены таблетки');
-  await expect(a).toContainText('инструкцией своего препарата');
-  await expect(a.locator('[data-mark]')).toHaveText('Выпила 19.11');
-  await expect(a.locator('[data-mark]')).toHaveAttribute('data-mark','2026-11-19');
-  await expect(a).not.toContainText('близость');
-  await expect(a).not.toContainText('есть риск');
-  await expect(a).not.toContainText('7 дней нужна');
-  await a.locator('[data-help="miss"]').click();
+  await expect(page.locator('#miss-check')).toContainText('Проверить');
+  await expect(page.locator('.alert.bad')).toHaveCount(0);
+  await page.click('#miss-check');
+  const sheet = page.locator('.sheet');
+  await expect(sheet).toContainText('19 ноября');
+  await expect(sheet).toContainText('не доказанный пропуск');
+  await expect(sheet).not.toContainText('близость');
+  await expect(sheet).not.toContainText('есть риск');
+  await expect(sheet).not.toContainText('7 дней нужна');
+  await sheet.locator('[data-help="miss"]').click();
   await expect(page.locator('.sheet')).toContainText('инструкцией именно своего препарата');
   await expect(page.locator('.sheet')).not.toContainText('Защита сохраняется');
   await expect(page.locator('.sheet')).not.toContainText('выпей последнюю');
@@ -74,19 +75,24 @@ test('отсутствие отметки на 1-й неделе и интимн
 test('ручная отметка пачки без плацебо: прогноз сдвигается и возвращается', async ({ page }) => {
   await setup(page, { day: 5 });
   const before = await ev(page, 'nextBleedStart(today())');
+  await page.locator('[data-disclosure="pill-details"] summary').click();
   await expect(page.locator('.pack-skip-chip[data-skip]')).toBeVisible();
   await page.click('[data-skip]'); await page.click('[data-skip]');
+  const details = page.locator('[data-disclosure="pill-details"]');
+  if (!(await details.evaluate(el => el.open))) await details.locator('summary').click();
   await expect(page.locator('.pack-skip-bar.is-on')).toBeVisible();
   await expect(page.locator('.pack-skip-status')).toContainText('Пачка без плацебо');
   const after = await ev(page, 'nextBleedStart(today())');
   expect(after > before).toBeTruthy();
   expect(await ev(page, 'packInfo(today()).len')).toBe(21);
+  if (!(await details.evaluate(el => el.open))) await details.locator('summary').click();
   await page.click('[data-unskip]');
   expect(await ev(page, 'nextBleedStart(today())')).toBe(before);
 });
 
 test('на плацебо: вручную отметить начало новой пачки сегодня', async ({ page }) => {
   await setup(page, { day: 24 });
+  await page.locator('[data-disclosure="pill-details"] summary').click();
   await expect(page.locator('.pack-skip-chip[data-skipnow]')).toBeVisible();
   await page.click('[data-skipnow]'); await page.click('[data-skipnow]');
   expect(await ev(page, 'packInfo(today()).day')).toBe(1);
@@ -151,9 +157,10 @@ test('важные даты только показывают пересечен
   await page.click('[data-tab=care]');
   await expect(page.locator('.plan-it')).toContainText('Возможное пересечение с месячными');
   await expect(page.locator('[data-plan-fix]')).toHaveCount(0);
-  await expect(page.locator('.plan-it')).toContainText('Это прогноз, схема приёма не меняется.');
+  await expect(page.locator('.plan-it')).toContainText('Это примерный прогноз, не факт.');
   expect(await ev(page,'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days,plans:S.plans})')).toBe(before);
   await page.click('[data-tab=today]');
+  await page.locator('[data-disclosure="pill-details"] summary').click();
   await page.click('[data-skip]');
   expect(await ev(page,'JSON.stringify({pill:S.pill,taken:S.taken,days:S.days,plans:S.plans})')).toBe(before);
   await expect(page.locator('[data-skip]')).toContainText('Меняем календарь и напоминания');
@@ -409,6 +416,7 @@ for (const width of [320, 393]) {
     const skip = page.getByRole('button',{name:'Пропустить плацебо',exact:true});
     await expect(start).toBeVisible();
     await expect(date).toBeVisible();
+    await page.locator('[data-disclosure="pill-details"] summary').click();
     await expect(skip).toBeVisible();
     await expect(page.locator('#period-start-hint')).toHaveText('Отметим сегодня и ещё 4 дня');
     await expect(page.locator('.hero [data-skip]')).toHaveCount(0);
@@ -426,8 +434,11 @@ for (const width of [320, 393]) {
     expect(await ev(page, 'JSON.stringify({pill:S.pill,taken:S.taken})')).toBe(JSON.stringify({pill,taken}));
     expect(await ev(page, 'Array.from({length:5},(_,i)=>periodFlow(add(today(),i)))')).toEqual([3,2,2,2,2]);
     const days=await ev(page,'JSON.stringify(S.days)');
+    const details = page.locator('[data-disclosure="pill-details"]');
+    if (!(await details.evaluate(el => el.open))) await details.locator('summary').click();
     await skip.click();
     await page.click('[data-skip]');
+    if (!(await details.evaluate(el => el.open))) await details.locator('summary').click();
     await expect(page.locator('.pack-skip-status')).toHaveText('Пачка без плацебо');
     expect(await ev(page,'JSON.stringify(S.days)')).toBe(days);
     await page.click('[data-unskip]');

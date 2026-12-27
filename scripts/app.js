@@ -389,7 +389,7 @@ function todayView(){
     const pi=packInfo(t);
     if(!pi)return dashboard(t,`<div class="card pill-today"><div><strong>${esc(P().name)}</strong><small>Пачка ещё не начата</small></div><button class="btn" id="newpack">Начала пачку сегодня</button></div>`,apkNote()+softAlerts(t));
     const miss=missedActive();
-    if(miss.length)h+=`<div class="alert bad"><b>Не ${miss.length===1?'отмечена таблетка':'отмечены таблетки'}: ${miss.map(k=>'день '+packInfo(k).day+' ('+fmtShort(k)+')').join(', ')}</b>Если выпила, отметь нужный день. При пропуске сверяйся с инструкцией своего препарата.<div class="row"><button class="btn small" data-mark="${miss[miss.length-1]}">Выпила ${fmtShort(miss[miss.length-1])}</button><button class="btn small" data-help="miss">Что делать при пропуске</button></div></div>`;
+    if(miss.length)h+=`<button type="button" class="btn miss-check" id="miss-check">Проверить ${miss.length} ${plural(miss.length,'дату','даты','дат')}</button>`;
     const hrs=(new Date()-schedAt(t))/36e5;
     if(pi.active&&!S.taken[t]){
       if(hrs>=12)h+=`<div class="alert bad"><b>Приём не отмечен (прошло 12 ч или больше)</b>Сверяйся с инструкцией своего препарата, при необходимости обратись к врачу или фармацевту.<div class="row"><button class="btn small" data-help="miss">Что делать</button></div></div>`;
@@ -411,24 +411,19 @@ function pillToday(pi,t,breakChoice){
   const rest=!pi.active&&P().type==='break';
   const phase=pi.active?'Активная':rest?'Перерыв':'Плацебо';
   const line=`${rest?'День схемы':'Таблетка'} ${pi.day} из ${pi.len} · ${phase}`;
-  const tip=[];
-  if(rest) tip.push('Сегодня без таблетки');
-  else{
-    tip.push(`По плану в ${P().time}`);
-    if(taken) tip.push(takenClock(taken)?`принято в ${takenClock(taken)}`:'принято, время неизвестно');
-  }
-  return `<section class="card pill-card" aria-label="Таблетка сегодня">
+  const state=rest?'Без таблетки':taken?'Принята':'Приём не отмечен';
+  const timeLine=rest?'Сегодня без таблетки':`По плану в ${P().time}`;
+  const hasBlister=typeof blisterGet==='function'&&!!blisterGet();
+  return `<section class="card pill-card${hasBlister?' has-blister':''}" aria-label="Таблетка сегодня">
     <div class="pill-today"><div class="pill-today-main">${icon('pill')} <strong>${esc(P().name)}</strong>
-      <div class="pill-line"><small>${esc(line)}</small>
-        <details class="pill-tip">
-          <summary aria-label="Подробнее о приёме">${icon('info')}</summary>
-          <div class="pill-tip-pop" role="note">${tip.map(x=>`<div>${esc(x)}</div>`).join('')}</div>
-        </details>
-      </div>
-    </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила</button>`}</div>
-    ${breakChoice?'':packSkipCtrl(pi,t)}
+      <div class="pill-line"><small>${esc(line)}</small></div>
+      <small class="pill-time">${esc(timeLine)}${taken&&!rest?` · ${takenClock(taken)?'принято в '+takenClock(taken):'принято, время неизвестно'}`:''}</small>
+      <b class="pill-state">${esc(state)}</b>
+    </div>${rest?'':taken?`<button class="btn pill-undo" data-unmark="${t}">✓ Снять отметку</button>`:`<button class="btn main" data-mark="${t}">Выпила сегодня</button>`}</div>
+    ${hasBlister?blisterBlock(pi,t):''}
     ${disclosure('pill-details','О пачке',`
-      ${typeof blisterBlock==='function'?blisterBlock(pi,t):''}
+      ${breakChoice?'':packSkipCtrl(pi,t)}
+      ${hasBlister?blisterActions():typeof blisterBlock==='function'?blisterBlock(pi,t):''}
       ${typeof blisterGet==='function'&&blisterGet()?'':`<div class="ring-box">
       <div class="ring">${ringSVG(pi)}<div class="c"><div class="big">${pi.day}</div><div class="of">день из ${pi.len}</div></div></div>`}
       <div class="minis">
@@ -437,6 +432,17 @@ function pillToday(pi,t,breakChoice){
         ${P().stock!==null?`<div><span>В запасе</span><b>${P().stock}</b></div>`:''}
       </div>`, {open:S.compact===false,inline:true})}
   </section>`;
+}
+
+function openMissedCheck(){
+  const miss=missedActive();
+  if(!miss.length)return;
+  sheet(`<h2>Проверить даты</h2><p class="mut sm">За эти дни нет отметки. Это не доказанный пропуск. Если таблетка была, открой день и отметь по факту. Время прошлого приёма само не подставляется.</p>
+    ${miss.map(k=>`<button type="button" class="btn miss-day" data-day="${k}">${fmt(k)} · день ${packInfo(k).day}</button>`).join('')}
+    <button class="btn small" data-help="miss" style="margin-top:10px">Что делать, если приём пропущен</button>`,(sh,close)=>{
+    sh.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{close();openDay(b.dataset.day)});
+    const help=sh.querySelector('[data-help="miss"]');if(help)help.onclick=()=>{close();openHelp('miss')};
+  });
 }
 
 function cycStats(){
@@ -567,22 +573,25 @@ function visitsCard(){
   const vs=(S.visits||[]).map((v,i)=>({v,i})).sort((a,b)=>a.v.date<b.v.date?1:-1);
   let h=`<div class="card care-card"><h3>${icon('care')} Врачи и анализы</h3>`;
   if(!vs.length)h+=`<div class="dim sm">Добавь последний визит к гинекологу - через год Луна напомнит записаться.</div>`;
-  h+=previewList('visits',vs.map(({v,i})=>`<div class="ep"><span><b>${fmtShort(v.date)}.${String(parse(v.date).getFullYear()).slice(2)}</b> ${esc(v.type)}${v.note?`<div class="mut sm">${esc(v.note)}</div>`:''}</span><button class="linkbtn" style="margin:0" data-vdel="${i}" aria-label="Удалить визит">✕</button></div>`),3);
+  h+=previewList('visits',vs.map(({v,i})=>`<div class="ep"><button type="button" class="care-open" data-vedit="${esc(v.id||'')}">${`<b>${fmtShort(v.date)}.${String(parse(v.date).getFullYear()).slice(2)}</b> ${esc(v.type)}${v.note?`<div class="mut sm">${esc(v.note)}</div>`:''}`}</button><button class="linkbtn" style="margin:0" data-vdel="${i}" aria-label="Удалить визит">✕</button></div>`),3);
   return h+`<button class="btn small full" data-vadd style="margin-top:10px">+ Добавить визит</button></div>`;
 }
-function openVisit(){
-  const draft=draftRead('visit','new');
-  const start=draft||{type:VTYPES[0],date:today(),note:''};
-  const baseline=JSON.stringify({type:VTYPES[0],date:today(),note:''});
+function openVisit(id){
+  const existing=id?(S.visits||[]).find(v=>v&&v.id===id):null;
+  const slot=existing?existing.id:'new';
+  const draft=draftRead('visit',slot);
+  const start=draft||(existing?{type:existing.type,date:existing.date,note:existing.note||''}:{type:VTYPES[0],date:today(),note:''});
+  const baseline=JSON.stringify(existing?{type:existing.type||VTYPES[0],date:existing.date||today(),note:existing.note||''}:{type:VTYPES[0],date:today(),note:''});
   const read=sh=>({type:sh.dataset.vt||start.type,date:sh.querySelector('#vd').value,note:sh.querySelector('#vn').value});
   let persist=()=>{}, onHide=()=>{};
-  sheet(`<h2>Визит или анализ</h2><div class="chips" id="vt">${VTYPES.map(x=>`<button class="chip ${start.type===x?'on':''}" data-vt="${x}">${x}</button>`).join('')}</div>
+  sheet(`<h2>${existing?'Визит':'Визит или анализ'}</h2><div class="chips" id="vt">${VTYPES.map(x=>`<button class="chip ${start.type===x?'on':''}" data-vt="${x}">${x}</button>`).join('')}</div>
   <label class="f" for="vd">Дата визита</label><input id="vd" type="date" value="${esc(start.date||today())}">
   <label class="f" for="vn">Заметка</label><textarea id="vn" placeholder="что сказали, назначения, результаты">${esc(start.note||'')}</textarea>
-  <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
+  <button class="btn main" id="ok" style="margin-top:16px">${existing?'Сохранить':'Добавить'}</button>
+  ${existing?'<button class="btn full" id="vdel" style="margin-top:8px">Удалить визит</button>':''}`,(sh,close)=>{
     let tp=start.type||VTYPES[0], saved=false;
     sh.dataset.vt=tp;
-    persist=()=>draftWrite({kind:'visit',id:'new',...read(sh)});
+    persist=()=>draftWrite({kind:'visit',id:slot,...read(sh)});
     sh.querySelectorAll('[data-vt]').forEach(b=>b.onclick=()=>{tp=b.dataset.vt;sh.dataset.vt=tp;sh.querySelectorAll('[data-vt]').forEach(x=>x.classList.toggle('on',x===b));persist()});
     sh.querySelector('#vd').oninput=persist;sh.querySelector('#vn').oninput=persist;
     onHide=()=>{if(document.hidden)persist()};
@@ -591,14 +600,24 @@ function openVisit(){
       if(saved)return;
       const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}
       saved=true;
-      if(!commitS(()=>{S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()})})){saved=false;return}
-      draftClear('visit','new');close(true);toast('Добавлено');
+      const note=sh.querySelector('#vn').value.trim();
+      if(!commitS(()=>{
+        S.visits=S.visits||[];
+        if(existing){const cur=S.visits.find(v=>v&&v.id===existing.id);if(cur){cur.date=d;cur.type=tp;cur.note=note}}
+        else S.visits.push({id:storeNewId(),date:d,type:tp,note});
+      })){saved=false;return}
+      draftClear('visit',slot);close(true);toast(existing?'Сохранено':'Добавлено');
     };
+    const del=sh.querySelector('#vdel');
+    if(del)del.onclick=()=>confirmChange('Удалить визит?','Запись исчезнет из дневника. Это можно отменить, пока не закроешь сообщение.',()=>{
+      if(!commitS(()=>{const i=S.visits.findIndex(v=>v&&v.id===existing.id);if(i>=0){storeForget('visits',S.visits[i]);S.visits.splice(i,1)}}))return;
+      draftClear('visit',slot);close(true);toast('Визит удалён');
+    });
   },{isDirty:()=>{
     const sh=document.querySelector('.sheet-bg .sheet');
     if(!sh||!sh.querySelector('#vn'))return false;
     return JSON.stringify(read(sh))!==baseline;
-  },onDiscard:()=>draftClear('visit','new'),onClose:()=>{
+  },onDiscard:()=>draftClear('visit',slot),onClose:()=>{
     document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',persist);
   }});
 }
@@ -636,27 +655,30 @@ function plansCard(){
   if(!pls.length)h+=`<div class="dim sm">Добавьте даты, чтобы сравнить их с прогнозом месячных.</div>`;
   pls.forEach(({p,i})=>{
     const hits=planHits(p);
-    h+=`<div class="plan-it"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${esc(p.name||'Важные даты')}</b><div class="mut sm">${fmt(p.from)}${p.to!==p.from?' - '+fmt(p.to):''}</div></div><button class="linkbtn" style="margin:0" data-plan-del="${i}">удалить</button></div>`;
+    h+=`<div class="plan-it"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><button type="button" class="care-open" data-pedit="${esc(p.id||'')}"><b>${esc(p.name||'Важные даты')}</b><div class="mut sm">${fmt(p.from)}${p.to!==p.from?' - '+fmt(p.to):''}</div></button><button class="linkbtn" style="margin:0" data-plan-del="${i}">удалить</button></div>`;
     if(!hits.length)h+=S.mode==='natural'&&!natural().next?`<div class="dim sm">Пока нет прогноза для сравнения дат.</div>`:`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
     else{
-      h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div><div class="dim sm">Это прогноз, схема приёма не меняется.</div>`;
+      h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div><div class="dim sm">Это примерный прогноз, не факт.${S.mode==='pill'?' Расписание таблеток само не меняется.':''}</div>`;
     }
     h+=`</div>`;
   });
   return h+`<button class="btn small full" data-plan-add style="margin-top:10px">+ Добавить даты</button></div>`;
 }
-function openPlan(){
+function openPlan(id){
   const t=today();
-  const draft=draftRead('plan','new');
-  const start=draft||{name:'',from:t,to:add(t,6)};
-  const baseline=JSON.stringify({name:'',from:t,to:add(t,6)});
+  const existing=id?(S.plans||[]).find(p=>p&&p.id===id):null;
+  const slot=existing?existing.id:'new';
+  const draft=draftRead('plan',slot);
+  const start=draft||(existing?{name:existing.name||'',from:existing.from,to:existing.to}:{name:'',from:t,to:add(t,6)});
+  const baseline=JSON.stringify(existing?{name:existing.name||'',from:existing.from,to:existing.to}:{name:'',from:t,to:add(t,6)});
   const read=sh=>({name:sh.querySelector('#pln').value,from:sh.querySelector('#plf').value,to:sh.querySelector('#plt').value});
   let persist=()=>{}, onHide=()=>{};
-  sheet(`<h2>Новые важные даты</h2><label class="f" for="pln">Название события</label><input id="pln" placeholder="например: отпуск в Сочи" value="${esc(start.name||'')}">
+  sheet(`<h2>${existing?'Важные даты':'Новые важные даты'}</h2><label class="f" for="pln">Название события</label><input id="pln" placeholder="например: отпуск в Сочи" value="${esc(start.name||'')}">
   <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label class="f" for="plf">Начало</label><input id="plf" type="date" value="${esc(start.from||t)}"></div><div style="flex:1"><label class="f" for="plt">Конец</label><input id="plt" type="date" value="${esc(start.to||add(t,6))}"></div></div>
-  <button class="btn main" id="ok" style="margin-top:16px">Добавить</button>`,(sh,close)=>{
+  <button class="btn main" id="ok" style="margin-top:16px">${existing?'Сохранить':'Добавить'}</button>
+  ${existing?'<button class="btn full" id="pdel" style="margin-top:8px">Удалить даты</button>':''}`,(sh,close)=>{
     let saved=false;
-    persist=()=>draftWrite({kind:'plan',id:'new',...read(sh)});
+    persist=()=>draftWrite({kind:'plan',id:slot,...read(sh)});
     sh.querySelector('#pln').oninput=persist;sh.querySelector('#plf').oninput=persist;sh.querySelector('#plt').oninput=persist;
     onHide=()=>{if(document.hidden)persist()};
     document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',persist);
@@ -664,14 +686,24 @@ function openPlan(){
       if(saved)return;
       let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
       saved=true;
-      if(!commitS(()=>{S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to})})){saved=false;return}
-      draftClear('plan','new');close(true);toast('Добавлено');
+      const name=sh.querySelector('#pln').value.trim();
+      if(!commitS(()=>{
+        S.plans=S.plans||[];
+        if(existing){const cur=S.plans.find(p=>p&&p.id===existing.id);if(cur){cur.name=name;cur.from=f;cur.to=to}}
+        else S.plans.push({id:storeNewId(),name,from:f,to});
+      })){saved=false;return}
+      draftClear('plan',slot);close(true);toast(existing?'Сохранено':'Добавлено');
     };
+    const del=sh.querySelector('#pdel');
+    if(del)del.onclick=()=>confirmChange('Удалить важные даты?','Запись исчезнет из дневника. Это можно отменить, пока не закроешь сообщение.',()=>{
+      if(!commitS(()=>{const i=S.plans.findIndex(p=>p&&p.id===existing.id);if(i>=0){storeForget('plans',S.plans[i]);S.plans.splice(i,1)}}))return;
+      draftClear('plan',slot);close(true);toast('Даты удалены');
+    });
   },{isDirty:()=>{
     const sh=document.querySelector('.sheet-bg .sheet');
     if(!sh||!sh.querySelector('#pln'))return false;
     return JSON.stringify(read(sh))!==baseline;
-  },onDiscard:()=>draftClear('plan','new'),onClose:()=>{
+  },onDiscard:()=>draftClear('plan',slot),onClose:()=>{
     document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',persist);
   }});
 }
@@ -686,6 +718,7 @@ function periodFlow(k){return S.days[k]?.flow||0}
 function periodSet(k,flow){
   S.days[k]=S.days[k]||{sym:[],note:''};
   S.days[k].flow=flow;
+  if(flow)delete S.days[k].noFlow;
   if(!flow&&typeof clean==='function')clean(k);
 }
 function periodStartAt(start){
@@ -694,7 +727,7 @@ function periodStartAt(start){
   const count=periodLength();
   for(let i=0;i<count;i++){
     const k=add(start,i);
-    if(periodFlow(k))continue; // never overwrite a manual intensity
+    if(periodFlow(k)||(k!==start&&S.days[k]?.noFlow===true))continue; // keep manually marked days
     periodSet(k,i===0?3:2);
     S.autoPeriodDays[k]=start;
   }
@@ -733,6 +766,7 @@ function bindView(){
     'care-appearance':()=>openDesign('appearance'),
   };
   for(const [id, action] of Object.entries(actions)){const b=document.getElementById(id);if(b)b.onclick=action;}
+  const missCheck=document.getElementById('miss-check');if(missCheck)missCheck.onclick=openMissedCheck;
   document.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>markPill(b.dataset.mark));
   document.querySelectorAll('[data-unmark]').forEach(b=>b.onclick=()=>{const k=b.dataset.unmark,old=S.taken[k];delete S.taken[k];save();render();toast('Отметка снята',()=>{S.taken[k]=old;save();render()})});
   if(typeof bindBlister==='function')bindBlister(document);
@@ -761,10 +795,28 @@ function bindView(){
   const pb=$('#petb');if(pb)pb.onclick=()=>openDesign('pets');apkBind();
   document.querySelectorAll('[data-brk]').forEach(b=>b.onclick=()=>{S.brk=S.brk||{};S.brk[b.dataset.brk]=true;save();render();toast('Хорошо, перерыв как обычно')});
   document.querySelectorAll('[data-dism]').forEach(b=>b.onclick=()=>{S.dism=S.dism||{};S.dism[b.dataset.dism]=1;save();render()});
-  document.querySelectorAll('[data-vadd]').forEach(b=>b.onclick=openVisit);
-  document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{const i=+b.dataset.vdel;storeForget('visits',S.visits[i]);S.visits.splice(i,1);save();render()}));
+  document.querySelectorAll('[data-vadd]').forEach(b=>b.onclick=()=>openVisit());
+  document.querySelectorAll('[data-vedit]').forEach(b=>b.onclick=()=>openVisit(b.dataset.vedit));
+  document.querySelectorAll('[data-vdel]').forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.vdel,item=S.visits[i];
+    confirmChange('Удалить визит?','Запись исчезнет из дневника.',()=>{
+      if(!item)return;
+      if(!commitS(()=>{const idx=S.visits.findIndex(v=>v.id===item.id);if(idx>=0){storeForget('visits',S.visits[idx]);S.visits.splice(idx,1)}}))return;
+      draftClear('visit',item.id);render();
+    });
+  });
   document.querySelectorAll('[data-plan-add]').forEach(b=>b.onclick=()=>openPlan());
-  document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{const i=+b.dataset.planDel;storeForget('plans',S.plans[i]);S.plans.splice(i,1);save();render()}));
+  document.querySelectorAll('[data-pedit]').forEach(b=>b.onclick=()=>openPlan(b.dataset.pedit));
+  document.querySelectorAll('[data-plan-del]').forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.planDel,item=S.plans[i];
+    confirmChange('Удалить важные даты?','Запись исчезнет из дневника.',()=>{
+      if(!item)return;
+      if(!commitS(()=>{const idx=S.plans.findIndex(p=>p.id===item.id);if(idx>=0){storeForget('plans',S.plans[idx]);S.plans.splice(idx,1)}}))return;
+      draftClear('plan',item.id);render();
+    });
+  });
+  document.querySelectorAll('[data-open-visit]').forEach(b=>b.onclick=()=>{changeTab('care');openVisit(b.dataset.openVisit)});
+  document.querySelectorAll('[data-open-plan]').forEach(b=>b.onclick=()=>{changeTab('care');openPlan(b.dataset.openPlan)});
   const np=$('#newpack');if(np)np.onclick=()=>startPack(today());
   const search=$('#nsearch');
   if(search){
@@ -794,15 +846,21 @@ function padsOf(e){let t=0;for(let x=e.start;x<=e.end;x=add(x,1))t+=(S.days[x]||
 function knownFlow(k){return (S.autoPeriodDays||{})[k]?0:((S.days[k]||{}).flow||0)}
 function episodeKnownMax(e){let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,knownFlow(x));return mx}
 function flowFactText(mx){return mx?FLOW[mx]:'интенсивность не указана'}
+function frequentSyms(all,selected){
+  const cnt={};Object.values(S.days).forEach(d=>(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1));
+  const top=[...all].sort((a,b)=>(cnt[b]||0)-(cnt[a]||0)).slice(0,6);
+  (selected||[]).forEach(s=>{if(!top.includes(s))top.push(s)});
+  return top;
+}
 function medNames(){const c={};Object.values(S.days).forEach(d=>(d.meds||[]).forEach(m=>c[m.n]=(c[m.n]||0)+1));return Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,8)}
 function symList(){return Array.isArray(S.symList)?S.symList:SYM}
-const DAY_FIELDS=new Set(['flow','sym','note','mood','w','temp','pads','meds','sx']);
+const DAY_FIELDS=new Set(['flow','noFlow','sym','note','mood','w','temp','pads','meds','sx']);
 function clean(k){
   const d=S.days[k];if(!d)return;
   if(d.meds&&!d.meds.length)delete d.meds;
   if(!d.pads)delete d.pads;
   if(!d.sx)delete d.sx;
-  if(!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
+  if(d.noFlow!==true&&!d.flow&&!d.sym?.length&&!d.note&&!d.mood&&!d.w&&!d.temp&&!d.meds&&!d.pads&&!d.sx&&Object.keys(d).every(name=>DAY_FIELDS.has(name)))delete S.days[k];
 }
 function markPill(k){
   if(k>today()){toast('Будущий приём можно только запланировать');return}
@@ -902,17 +960,26 @@ function openDay(k){
   const rest=pi&&!pi.active&&P().type==='break';
   const future=k>today();
   let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged), flowPicked=!!(draft&&draft.flowPicked);
+  const auto=!!(S.autoPeriodDays||{})[k];
+  const flowShown=flowPicked||(!auto&&(!!previous.flow||previous.noFlow===true));
+  const allSym=[...symList(),...dd.sym.filter(x=>!symList().includes(x))];
+  const freq=frequentSyms(allSym,dd.sym);
+  const restSym=allSym.filter(s=>!freq.includes(s));
+  const symChip=s=>`<button class="chip ${dd.sym.includes(s)?'on':''}" aria-pressed="${dd.sym.includes(s)}" data-s="${esc(s)}">${esc(s)}</button>`;
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
   const keptFacts=future&&(previous.flow||previous.sym?.length||previous.mood||previous.w||previous.temp||previous.pads||previous.meds?.length||previous.sx);
   const html=`<h2>Запись · ${fmt(k)} ${parse(k).getFullYear()}</h2>
   ${cd?`<p class="mut sm day-cycle">День цикла ${cd}</p>`:''}${pill}
-  ${future?'':`<h4>Кровотечение</h4><div class="chips" id="fl">${FLOW.map((f,i)=>`<button class="chip flow-${i} ${dd.flow===i?'on':''}" aria-pressed="${dd.flow===i}" data-f="${i}">${f}</button>`).join('')}</div>
+  ${future?'':`<p class="dim sm" id="day-flow-state">${flowShown?'Уже записано: '+FLOW[dd.flow]:auto?'Автоотметка, интенсивность не указана':'Интенсивность не указана'}</p>
+  <h4>Кровотечение</h4><div class="chips" id="fl">${FLOW.map((f,i)=>`<button class="chip flow-${i} ${flowShown&&dd.flow===i?'on':''}" aria-pressed="${flowShown&&dd.flow===i}" data-f="${i}">${f}</button>`).join('')}</div>
+  <p class="dim sm" id="day-mood-state">${dd.mood?'Уже записано: '+esc(dd.mood):'Настроение не указано'}</p>
   <h4>Настроение</h4><div class="chips">${MOOD.map(m=>`<button class="chip ${dd.mood===m?'on':''}" aria-pressed="${dd.mood===m}" data-mo="${m}">${m}</button>`).join('')}</div>
-  <h4>Симптомы</h4><div class="chips" id="sy">${[...symList(),...dd.sym.filter(x=>!symList().includes(x))].map(s=>`<button class="chip ${dd.sym.includes(s)?'on':''}" aria-pressed="${dd.sym.includes(s)}" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>`}
+  <h4>Частые симптомы</h4><div class="chips" id="sy">${freq.map(symChip).join('')}</div>`}
   <label class="f" for="nt">Заметка</label><textarea id="nt" placeholder="Что важно запомнить об этом дне?">${esc(dd.note||'')}</textarea>
   ${future?'<p class="dim sm" id="day-plan">Будущий день: можно записать план или заметку. Факты приёма, симптомов, кровотечения и измерений сюда не ставятся.</p>':''}
   ${keptFacts?'<p class="dim sm" id="day-kept">Ранее записанные сведения этого дня сохранены и здесь не меняются.</p>':''}
   ${future?'':disclosure('day-extra','Дополнительные сведения',`
+  ${restSym.length?`<h4>Другие симптомы</h4><div class="chips" id="sy-more">${restSym.map(symChip).join('')}</div>`:''}
   <h4>Средства гигиены за день</h4><div class="row"><div class="step" id="padst"><button type="button" data-pd="-1" aria-label="Убрать одно средство">−</button><b id="padv">${dd.pads||0}</b><span class="mut">шт.</span><button type="button" data-pd="1" aria-label="Добавить одно средство">+</button></div><span class="dim sm">прокладки, тампоны, смены чаши</span></div>
   <h4>Обезболивающее</h4><div id="medl"></div>
   <div class="med-fields"><label>Название<input id="mdn" list="mdl" placeholder="Например, нурофен"></label><label>Время<input id="mdt" type="time"></label><button class="btn small" id="mda">Добавить препарат</button></div>
@@ -942,7 +1009,7 @@ function openDay(k){
       button.classList.toggle('on',active);button.setAttribute('aria-pressed',active);
     };
     const select=(selector,active)=>sh.querySelectorAll(selector).forEach(b=>updatePressed(b,active(b)));
-    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;flowPicked=true;select('[data-f]',x=>x===b);persist()});
+    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;flowPicked=true;select('[data-f]',x=>x===b);field('#day-flow-state').textContent='Выбрано: '+FLOW[dd.flow];persist()});
     sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads;persist()});
     const medList=field('#medl');
     const drawMeds=()=>{
@@ -1013,8 +1080,8 @@ function openDay(k){
       for(const [name,defValue] of Object.entries(defaults)){
         if(!m3eq(dd[name],previous[name]??defValue))record[name]=dd[name];
       }
+      if(flowPicked){if(dd.flow===0)record.noFlow=true;else delete record.noFlow;if(S.autoPeriodDays)delete S.autoPeriodDays[k]}
       if(Object.keys(record).length){S.days[k]=record;clean(k)}
-      if(flowPicked&&S.autoPeriodDays)delete S.autoPeriodDays[k];
       if(pillChanged){
         if(k>today()){toast('Будущий приём можно только запланировать');return}
         if(taken)S.taken[k]=taken;
@@ -1111,11 +1178,27 @@ function lookHint(){
   const {accent,background}=appearance();
   return pet+' · '+accent[1]+' · '+background[1];
 }
+function notifCats(){
+  return S.mode==='pill'?[['pill','таблетка'],['again','повтор'],['last','последняя активная'],['period','месячные']]:[['period','месячные']];
+}
+function notifAccess(){
+  if(!APP)return {browser:true,perm:false,channel:false,exact:false};
+  let combined=true;try{combined=!!AndroidApp.notificationsAllowed()}catch(e){combined=false}
+  let perm=combined,channel=combined,exact=true;
+  try{if(AndroidApp.notificationsPermissionAllowed)perm=!!AndroidApp.notificationsPermissionAllowed()}catch(e){perm=false}
+  try{if(AndroidApp.notificationChannelAllowed)channel=!!AndroidApp.notificationChannelAllowed()}catch(e){channel=false}
+  try{if(AndroidApp.exactAlarmsAllowed)exact=!!AndroidApp.exactAlarmsAllowed()}catch(e){}
+  return {browser:false,perm,channel,exact,combined};
+}
 function notifHint(){
-  if(!APP)return 'уведомления доступны в Android-приложении';
+  if(!APP)return 'в браузере нет Android-напоминаний';
+  const a=notifAccess();
+  if(!a.perm)return 'нет разрешения Android';
+  if(!a.channel)return 'канал уведомлений выключен';
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
-  const on=Object.values(N).filter(Boolean).length;
-  return on?'включено '+on+' из '+Object.keys(N).length:'выключены';
+  const on=notifCats().filter(([k])=>N[k]).map(([,n])=>n);
+  if(!on.length)return 'выключены';
+  return on.join(', ')+(a.exact?'':' · время может сдвинуться');
 }
 function feelHint(){const n=symList().length;return n+' '+plural(n,'симптом','симптома','симптомов')}
 function syncHint(){return ydOn()?(YD.st==='ok'?'Яндекс Диск · '+ydWhen():YD.st==='err'?'ошибка синхронизации':'Яндекс Диск'):'только на устройстве'}
@@ -1194,6 +1277,8 @@ function openSettings(){
     sh.querySelectorAll('.set-card').forEach(card=>{
       card.addEventListener('toggle',()=>{
         if(!card.open)return;
+        if(card.dataset.sec==='notif')refreshNotifPanel();
+        else clearNotifReturn();
         sh.querySelectorAll('.set-card').forEach(other=>{if(other!==card)other.open=false});
       });
     });
@@ -1348,7 +1433,7 @@ function openSettings(){
       const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
     });
     refreshHints();
-  });
+  },{onClose:clearNotifReturn});
 }
 
 const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false,holdStart:false};
@@ -1461,7 +1546,7 @@ function finishSetup(opts){
         for(let i=0;i<count;i++){
           const k=add(w.last,i);
           if(k>today())break;
-          if((S.days[k]||{}).flow)continue;
+          if((S.days[k]||{}).flow||S.days[k]?.noFlow===true)continue;
           S.days[k]=S.days[k]||{sym:[],note:''};
           S.days[k].flow=i===0?3:2;
           S.autoPeriodDays[k]=w.last;
@@ -1562,20 +1647,51 @@ function apkBlock(){
 function notifControls(){
   if(!APP)return '';
   const N=Object.assign({pill:true,again:true,period:true,last:true},S.notif||{});
-  let ok=true;try{ok=AndroidApp.notificationsAllowed()}catch(e){}
+  const a=notifAccess();
   const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
-  let exact=true;try{if(AndroidApp.exactAlarmsAllowed)exact=AndroidApp.exactAlarmsAllowed()}catch(e){}
-  return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
-  ${exact?'':'<div class="sm" style="color:var(--warn)">Точные будильники Android выключены: напоминание придёт неточно и может появиться позже выбранного времени.</div>'}
+  const status=[];
+  if(!a.perm)status.push(`<div class="sm notif-status" style="color:var(--warn)">Разрешение Android на уведомления выключено. <button class="btn small" id="nfask">Разрешить</button></div>`);
+  else if(!a.channel)status.push(`<div class="sm notif-status" style="color:var(--warn)">Канал уведомлений Луны выключен. <button class="btn small" id="nfchan">Открыть настройки канала</button></div>`);
+  if(a.perm&&a.channel&&!a.exact)status.push(`<div class="sm notif-status" style="color:var(--warn)">Точное время недоступно: Android может показать напоминание позже. <button class="btn small" id="nfexact">Разрешить точные будильники</button></div>`);
+  else if(a.perm&&a.channel&&a.exact)status.push(`<div class="sm notif-status">Разрешение, канал и точное время доступны.</div>`);
+  return `${status.join('')}
   ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная по расписанию'):''}
   ${cb('period','За день до месячных')}
-  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Очередь напоминаний рассчитана на 30 дней. Если не открывать Луну дольше, напоминания закончатся до следующего запуска. Если точные будильники Android недоступны, напоминание придёт неточно и может появиться позже выбранного времени.</div>`;
+  <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна». Очередь напоминаний рассчитана на 30 дней.</div>`;
 }
 function notifBox(){
   if(!APP)return '';
-  return `${apkBlock()}<h4>🔔 Уведомления</h4>${notifControls()}`;
+  return `${apkBlock()}<h4>🔔 Уведомления</h4><div class="notif-panel-body">${notifControls()}</div>`;
+}
+function openNotifSheet(){
+  if(!APP)return;
+  sheet(`<h2>Напоминания</h2>${notifBox()}`,sh=>{sh.classList.add('notif-sheet');bindNotif(sh)},{onClose:clearNotifReturn});
+}
+function notifPanelBody(sh){return sh?.querySelector('.set-card[data-sec="notif"] .set-body, .notif-panel-body')}
+const NOTIF_RETURN='luna-notif-return';
+function rememberNotifReturn(sh){try{sessionStorage.setItem(NOTIF_RETURN,JSON.stringify({at:Date.now(),view:sh.classList.contains('notif-sheet')?'bell':'settings'}))}catch(e){}}
+function clearNotifReturn(){try{sessionStorage.removeItem(NOTIF_RETURN)}catch(e){}}
+function restoreNotifPanel(){
+  let mark=null;try{mark=JSON.parse(sessionStorage.getItem(NOTIF_RETURN));clearNotifReturn()}catch(e){clearNotifReturn()}
+  const at=mark?.at||0;
+  if(APP&&S.setup&&at&&Date.now()-at>=0&&Date.now()-at<5*60000&&!$('.lock')&&!$('.sheet-bg')){
+    if(mark.view==='bell'){openNotifSheet();return}
+    openSettings();
+    const card=$('.settings-sheet .set-card[data-sec="notif"]');if(card)card.open=true;
+  }
+}
+function refreshNotifPanel(){
+  if(!APP)return;
+  const sh=$('.notif-sheet,.settings-sheet'),body=notifPanelBody(sh);
+  if(!body)return;
+  const hint=sh.querySelector('[data-hint="notif"]');if(hint)hint.textContent=notifHint();
+  const state=JSON.stringify([notifAccess(),S.mode,P().time,S.notif]);
+  if(body.dataset.notifState===state)return;
+  body.innerHTML=notifControls();body.dataset.notifState=state;bindNotif(sh);
 }
 function bindNotif(sh){
+  const body=notifPanelBody(sh);
+  if(body)body.dataset.notifState=JSON.stringify([notifAccess(),S.mode,P().time,S.notif]);
   const c=sh.querySelector('#apkchk');if(c)c.onclick=()=>apkCheck(true);
   sh.querySelectorAll('[data-nf]').forEach(c=>c.onchange=()=>{
     const key=c.dataset.nf,prev=!!(S.notif||{})[key];
@@ -1583,7 +1699,9 @@ function bindNotif(sh){
     save({msg:'Уведомления сохранены',undo:()=>{S.notif=Object.assign({},S.notif||{},{[key]:prev});c.checked=prev;save()}});
     const hint=sh.querySelector('[data-hint="notif"]');if(hint)hint.textContent=notifHint();
   });
-  const a=sh.querySelector('#nfask');if(a)a.onclick=()=>{try{AndroidApp.askNotifications()}catch(e){}toast('Подтверди в окне Android')};
+  const a=sh.querySelector('#nfask');if(a)a.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.askNotifications()}catch(e){}toast('Подтверди в окне Android')};
+  const ch=sh.querySelector('#nfchan');if(ch)ch.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.openNotificationSettings()}catch(e){try{AndroidApp.askNotifications()}catch(x){}}toast('Открой канал уведомлений Луны')};
+  const ex=sh.querySelector('#nfexact');if(ex)ex.onclick=()=>{rememberNotifReturn(sh);try{AndroidApp.openExactAlarmSettings()}catch(e){}toast('Разреши точные будильники в Android')};
 }
 if(APP){try{AndroidApp.setBars('#211631')}catch(e){}}
 /* новая версия apk: раз в день (после 10:00) смотрим номер сборки в Releases и сравниваем со своим */
@@ -1852,7 +1970,7 @@ async function importPC(file,close){
         for(const p of per){
           const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
           const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
-          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow){S.days[k].flow=i<2?3:2;S.autoPeriodDays=S.autoPeriodDays||{};S.autoPeriodDays[k]=st}}
+          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow&&S.days[k].noFlow!==true){S.days[k].flow=i<2?3:2;S.autoPeriodDays=S.autoPeriodDays||{};S.autoPeriodDays[k]=st}}
           if(add(st,len-1)<t)S.ended[st]=true;
         }
         for(const n of (notes||[])){
@@ -1938,7 +2056,8 @@ function refreshDailyView() {
   renderedDay=day;
   render();
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDailyView()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshDailyView();refreshNotifPanel()}});
+window.addEventListener('focus',refreshNotifPanel);
 setInterval(refreshDailyView,60000);
 const ACT=(()=>{const a=new URLSearchParams(location.search).get('a');if(a){try{history.replaceState(null,'',location.pathname)}catch(e){}}return a})();
 function runAct(){if(!ACT||!S.setup)return;const t=today();
@@ -1950,7 +2069,7 @@ render();
 if(!storeShellMissing()){ydSync();setInterval(()=>ydSync(),5*60000)}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else{if(!storeShellMissing())nativeSchedule();if(!storeShellMissing()&&!storeBroken()&&pinHash()&&hiddenAt&&Date.now()-hiddenAt>60000)lockNow();if(!storeShellMissing())ydSync()}});
 if(!storeShellMissing()&&!storeBroken()){lockNow();if(!pinHash()){runAct();ydMaybeConfirm()}nativeSchedule();apkCheck();if(APP&&S.setup){try{if(!AndroidApp.notificationsAllowed()&&!S.nfAsked){S.nfAsked=1;saveLocal();AndroidApp.askNotifications()}}catch(e){}}}
-if(!storeShellMissing()&&!storeBroken()&&saveInd.st!=='err')storeUpdateBootFinish();
+if(!storeShellMissing()&&!storeBroken()){restoreNotifPanel();if(saveInd.st!=='err')storeUpdateBootFinish();}
 window.lunaBeforeUpdate=async({build,phase})=>{
   window.lunaUpdateGuardMessage='';
   if(!['before-activate','before-reload'].includes(phase)||storeShellMissing()||storeBroken())return false;
