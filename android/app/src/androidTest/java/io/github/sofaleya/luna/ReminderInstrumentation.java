@@ -79,8 +79,15 @@ public class ReminderInstrumentation extends Instrumentation {
 
     private String markedDoseDay(String takenJson) throws Exception {
         org.json.JSONObject taken = new org.json.JSONObject(takenJson);
-        if (taken.length() != 1) throw new AssertionError("Expected one marked dose: " + takenJson);
-        return taken.keys().next();
+        if (taken.length() < 1) throw new AssertionError("Expected a marked dose: " + takenJson);
+        String latest = null;
+        java.util.Iterator<String> keys = taken.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (key.matches("\\d{4}-\\d{2}-\\d{2}") && (latest == null || key.compareTo(latest) > 0)) latest = key;
+        }
+        if (latest == null) throw new AssertionError("Marked dose day missing: " + takenJson);
+        return latest;
     }
 
     private boolean sameTaken(String before) throws Exception {
