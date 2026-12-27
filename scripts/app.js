@@ -4,10 +4,10 @@ const FLOW=['нет','мажется','слабо','средне','обильн�
 const MOOD=['😊 хорошее','😌 спокойное','😐 обычное','😴 вялое','😢 грустное','😠 злое','😰 тревожное'];
 const SYM=['Боль внизу живота','Голова','Грудь','Вздутие','Тошнота','Раздражительность','Усталость','Акне','Отёки','Тяга к сладкому'];
 const PRESETS=[
-  {id:'21p7',name:'21 + 7 плацебо',active:21,inactive:7,type:'placebo',hint:'Ярина Плюс, Джес Плюс и др.'},
-  {id:'21b7',name:'21 + 7 перерыв',active:21,inactive:7,type:'break',hint:'Ярина, Регулон и др. - 7 дней без таблеток'},
-  {id:'24p4',name:'24 + 4 плацебо',active:24,inactive:4,type:'placebo',hint:'Джес, Модэлль Тренд и др.'},
-  {id:'26p2',name:'26 + 2 плацебо',active:26,inactive:2,type:'placebo',hint:'Клайра и др.'},
+  {id:'21p7',name:'21 + 7 плацебо',active:21,inactive:7,type:'placebo',hint:'21 активная + 7 неактивных'},
+  {id:'21b7',name:'21 + 7 перерыв',active:21,inactive:7,type:'break',hint:'21 активная + 7 дней без таблеток'},
+  {id:'24p4',name:'24 + 4 плацебо',active:24,inactive:4,type:'placebo',hint:'24 активные + 4 неактивные'},
+  {id:'26p2',name:'26 + 2 плацебо',active:26,inactive:2,type:'placebo',hint:'26 активных + 2 неактивные'},
   {id:'cont',name:'Без перерыва',active:28,inactive:0,type:'placebo',hint:'пью активные подряд'}
 ];
 // Only the APK advertises the origin-checked, synchronous WebView bridge.
@@ -266,7 +266,7 @@ function hero(t){
     }
     else if(S.mode!=='pill'&&predBleed(t))h+=`<div class="hb">сегодня</div><div class="hs">~ ${fmtW(n.next)}${n.personal?'<br>по истории цикла':''}</div>`;
     else if(ns){const d=diff(t,ns);const pi=S.mode==='pill'?packInfo(t):null;h+=`<div class="hb">${d===1?'завтра':'через '+D(d)}</div><div class="hs">~ ${fmtW(ns)}${n?.personal?'<br>по истории цикла':''}${pi&&pi.skipped?' · пачка без '+(P().type==='placebo'?'плацебо':'перерыва'):''}</div>`}
-    else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">не ожидаются</div><div class="hs">пьёшь без перерыва</div>`;
+    else if(S.mode==='pill'&&P().inactive<1)h+=`<div class="hb">Нет календарного прогноза</div><div class="hs">расписание без перерыва</div>`;
     else h+=`<div class="hb">Нет прогноза</div><div class="hs">Отметьте начало, когда начнутся месячные</div>`;
     h+=`<div class="period-start-actions"><button type="button" class="btn main sm2" data-start aria-describedby="period-start-hint">Начало месячных</button><p id="period-start-hint">${periodLength()===1?'Отметим только сегодня':'Отметим сегодня и ещё '+D(periodLength()-1)}</p><button type="button" class="btn period-date" data-start-other>${icon('calendar')} Выбрать дату</button></div>`;
   }
@@ -303,20 +303,17 @@ function todayView(){
     const pi=packInfo(t);
     if(!pi)return dashboard(t,`<div class="card pill-today"><div><strong>${esc(P().name)}</strong><small>Пачка ещё не начата</small></div><button class="btn" id="newpack">Начала пачку сегодня</button></div>`,apkNote()+softAlerts(t));
     const miss=missedActive();
-    const riskLine=(k)=>{const q=packInfo(k);if(!q||!q.active)return '';const sx=[];for(let i=1;i<=7;i++){const x=add(k,-i);if((S.days[x]||{}).sx)sx.push(x)}
-      if(q.day<=7&&sx.length)return `<div style="margin-top:6px;font-weight:600">⚠️ Пропуск на 1-й неделе пачки, а за 7 дней до него была близость без защиты (${sx.map(fmtShort).join(', ')}). По правилам КОК есть риск - лучше написать гинекологу.</div>`;
-      return `<div style="margin-top:6px">Следующие 7 дней нужна доп. защита (презерватив).</div>`};
-    if(miss.length)h+=`<div class="alert bad"><b>Не ${miss.length===1?'отмечена таблетка':'отмечены таблетки'}: ${miss.map(k=>'день '+packInfo(k).day+' ('+fmtShort(k)+')').join(', ')}</b>Если выпила и просто забыла отметить - отметь. Если правда пропустила - глянь, что делать.${riskLine(miss[0])}<div class="row"><button class="btn small" data-mark="${miss[miss.length-1]}">Выпила, отметить</button><button class="btn small" data-help="miss">Что делать при пропуске</button></div></div>`;
+    if(miss.length)h+=`<div class="alert bad"><b>Не ${miss.length===1?'отмечена таблетка':'отмечены таблетки'}: ${miss.map(k=>'день '+packInfo(k).day+' ('+fmtShort(k)+')').join(', ')}</b>Если выпила, отметь нужный день. При пропуске сверяйся с инструкцией своего препарата.<div class="row"><button class="btn small" data-mark="${miss[miss.length-1]}">Выпила ${fmtShort(miss[miss.length-1])}</button><button class="btn small" data-help="miss">Что делать при пропуске</button></div></div>`;
     const hrs=(new Date()-schedAt(t))/36e5;
     if(pi.active&&!S.taken[t]){
-      if(hrs>=12)h+=`<div class="alert bad"><b>Опоздание больше 12 часов</b>Выпей сейчас и глянь правила пропуска.${riskLine(t)}<div class="row"><button class="btn small" data-help="miss">Что делать</button></div></div>`;
-      else if(hrs>=0)h+=`<div class="alert warn"><b>Пора выпить таблетку 💊</b>Время приёма было в ${P().time}. До 12 часов опоздания - не страшно.</div>`;
+      if(hrs>=12)h+=`<div class="alert bad"><b>Приём не отмечен (прошло 12 ч или больше)</b>Сверяйся с инструкцией своего препарата, при необходимости обратись к врачу или фармацевту.<div class="row"><button class="btn small" data-help="miss">Что делать</button></div></div>`;
+      else if(hrs>=0)h+=`<div class="alert warn"><b>Напоминание о приёме 💊</b>Время приёма было в ${P().time}. Отметь приём по факту.</div>`;
     }
     if(P().stock!==null&&P().stock<=0&&diff(t,pi.end)<=7)h+=`<div class="alert info"><b>Запас пачек закончился</b>Новая пачка нужна ${fmt(add(pi.end,1))}. Пора докупить ${esc(P().name)}.</div>`;
     const breakChoice=pi.active&&!pi.skipped&&P().inactive>0&&pi.day>=P().active-1&&!(S.brk||{})[pi.start];
     if(breakChoice){
       const nxt=P().type==='placebo'?'плацебо':'перерыв';
-      h+=`<div class="alert info"><b>${pi.day===P().active?'Сегодня':'Завтра'} последняя активная таблетка</b>Дальше по схеме: ${nxt}. Оставить или пропустить?<div class="row"><button class="btn small" data-brk="${pi.start}">По обычной схеме</button><button class="btn small" data-skip="${pi.start}">Пропустить ${nxt}</button></div></div>`;
+      h+=`<div class="alert info"><b>${pi.day===P().active?'Сегодня':'Завтра'} последняя активная таблетка</b>Дальше: ${nxt}. Отрази уже выбранную схему. Меняются календарь и напоминания.<div class="row"><button class="btn small" data-brk="${pi.start}">По обычной схеме</button><button class="btn small" data-skip="${pi.start}">Пропустить ${nxt}</button></div></div>`;
     }
     return dashboard(t,pillToday(pi,t,breakChoice),h+(typeof blisterMaybeOfferNewPack==='function'?blisterMaybeOfferNewPack(pi,t):'')+apkNote()+softAlerts(t));
   }
@@ -402,7 +399,7 @@ function chronologyCard(records){
     const pads=padsOf(e);
     return `<div class="analysis-week-event"><div class="analysis-week-event-head"><b>${fmt(e.start)} ${parse(e.start).getFullYear()}</b><span class="mut">${cyc?cyc+' д. цикл':e.end>=today()&&!S.ended[e.start]?'Текущий':''}</span></div>
       ${analysisWeek(e.start,'period')}
-      <div class="analysis-week-caption">${e.kind==='прорывное'?'<span class="tag br">прорывное</span>':''}${e.n} ${plural(e.n,'день','дня','дней')}${pads?' · '+pads+' шт.':''}</div></div>`;
+      <div class="analysis-week-caption">${e.kind==='прорывное'?'<span class="tag br">вне перерыва</span>':''}${e.n} ${plural(e.n,'день','дня','дней')}${pads?' · '+pads+' шт.':''}</div></div>`;
   });
   return disclosure('stats-history','Хронология', items.length?previewList('history',items,3):'<p class="empty-note">Отметьте месячные, чтобы здесь появилась история циклов.</p>',{open:true});
 }
@@ -426,10 +423,10 @@ function analysisDetails(){
     for(let k=from;k<t;k=add(k,1)){if(S.since&&k<S.since)continue;const pi=packInfo(k);if(!pi||!pi.active)continue;exp++;if(S.taken[k]){ok++;if(lateH(k)>=12)late++}}
     const br=episodes().filter(e=>e.kind==='прорывное'&&e.start>=add(t,-120));
     if(exp)h+=`<div class="card"><h3>Таблетки · последние 3 пачки</h3><div class="stat">
-      <div><b>${Math.round(ok/exp*100)}%</b><span>активных выпито</span></div>
-      <div><b>${exp-ok}</b><span>${plural(exp-ok,'пропуск','пропуска','пропусков')}</span></div>
-      <div><b>${late}</b><span>опозданий больше 12 ч</span></div>
-      <div><b>${br.length}</b><span>прорывных кровотечений за 4 мес</span></div></div></div>`;
+      <div><b>${Math.round(ok/exp*100)}%</b><span>активных с отметкой</span></div>
+      <div><b>${exp-ok}</b><span>без отметки приёма</span></div>
+      <div><b>${late}</b><span>отметок позже плана на 12 ч и более</span></div>
+      <div><b>${br.length}</b><span>эпизодов вне перерыва за 4 мес</span></div></div></div>`;
   }
   h+=symMap()+medsCard();
   // вес
@@ -446,10 +443,10 @@ function analysisDetails(){
 function softAlerts(t){
   let h='';const D=S.dism||{};
   // за 1-2 дня до месячных
-  if(!curPeriod(t)){const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=2&&!D['pre'+ns])h+=`<div class="alert info"><b>${d===1?'Завтра':'Через 2 дня'} месячные 🩸</b>Проверь запас прокладок и обезболивающего.<div class="row"><button class="btn small" data-dism="pre${ns}">Ок</button></div></div>`}}
+  if(!curPeriod(t)){const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=2&&!D['pre'+ns])h+=`<div class="alert info"><b>${d===1?'Завтра':'Через 2 дня'} могут начаться месячные 🩸</b>Проверь запас средств гигиены.<div class="row"><button class="btn small" data-dism="pre${ns}">Ок</button></div></div>`}}
   // прорывные повторяются
   if(S.mode==='pill'){const from=add(t,-L()*3);const packs=new Set(episodes().filter(e=>e.kind==='прорывное'&&e.start>=from).map(e=>(packInfo(e.start)||{}).start));
-    const kk='br'+t.slice(0,7);if(packs.size>=2&&!D[kk])h+=`<div class="alert warn"><b>Мажущие посреди пачки повторяются</b>Прорывные кровотечения были в ${packs.size} из 3 последних пачек. Это частая история на КОК, но стоит показать гинекологу - кнопка "Отправить врачу" в "Анализе".<div class="row"><button class="btn small" data-dism="${kk}">Понятно</button></div></div>`}
+    const kk='br'+t.slice(0,7);if(packs.size>=2&&!D[kk])h+=`<div class="alert warn"><b>Повторяются отметки кровотечения вне перерыва</b>Отметки кровотечения вне перерыва были в ${packs.size} из 3 последних пачек. Можно обсудить записи с гинекологом — сводка в «Анализе».<div class="row"><button class="btn small" data-dism="${kk}">Понятно</button></div></div>`}
   // год без гинеколога
   const gv=(S.visits||[]).filter(v=>v.type==='Гинеколог').map(v=>v.date).sort().pop();
   const vk='vis'+t.slice(0,7);if(gv&&diff(gv,t)>=365&&!D[vk])h+=`<div class="alert info"><b>Год с последнего визита к гинекологу</b>Последний раз - ${fmt(gv)} ${parse(gv).getFullYear()}. Пора записаться 🩺 (по ДМС, если есть).<div class="row"><button class="btn small" data-dism="${vk}">Напомнить в следующем месяце</button></div></div>`;
@@ -519,18 +516,6 @@ function forecastCard(){
     :'<p class="empty-note">Пока мало данных для прогноза.</p>',{open:true});
 }
 function planHits(pl){const d=[];for(let k=pl.from;k<=pl.to;k=add(k,1))if(predBleed(k)||((S.days[k]||{}).flow>1))d.push(k);return d}
-function planFix(pl){
-  if(S.mode!=='pill'||P().inactive<1)return null;
-  const saved=JSON.stringify(P().skip||{});P().skip=P().skip||{};const packs=[];let ok=true;
-  for(let g=0;g<5;g++){
-    let hit=null;for(let k=pl.from;k<=pl.to;k=add(k,1))if(predBleed(k)){hit=k;break}
-    if(!hit)break;const o=bleedOwner(hit);
-    if(!o||add(o,P().active-1)<today()){ok=false;break}
-    P().skip[o]=true;packs.push(o);
-  }
-  if(planHits(pl).length)ok=false;
-  P().skip=JSON.parse(saved);return{packs,ok};
-}
 function plansCard(){
   const pls=(S.plans||[]).map((p,i)=>({p,i})).filter(x=>x.p.to>=today()).sort((a,b)=>a.p.from<b.p.from?-1:1);
   let h=`<div class="card care-card"><h3>${icon('calendar')} Важные даты</h3>`;
@@ -540,10 +525,7 @@ function plansCard(){
     h+=`<div class="plan-it"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${esc(p.name||'Важные даты')}</b><div class="mut sm">${fmt(p.from)}${p.to!==p.from?' - '+fmt(p.to):''}</div></div><button class="linkbtn" style="margin:0" data-plan-del="${i}">удалить</button></div>`;
     if(!hits.length)h+=`<div class="sm" style="color:var(--ok);margin-top:6px">По прогнозу пересечения нет</div>`;
     else{
-      h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div>`;
-      const f=planFix(p);
-      if(f&&f.packs.length&&f.ok)h+=`<button class="btn small full" style="margin-top:8px" data-plan-fix="${i}">🚫 Отменить месячные в ${f.packs.length===1?'пачке с '+fmt(f.packs[0]):'пачках с '+f.packs.map(fmtShort).join(', ')}</button>${f.packs.length>1?'<div class="dim sm" style="margin-top:4px">Несколько пачек подряд без перерыва лучше согласовать с гинекологом.</div>':''}`;
-      else if(S.mode==='pill')h+=`<div class="dim sm" style="margin-top:4px">Сдвинуть уже не получится: эти месячные идут от пачки, активные таблетки которой закончились.</div>`;
+      h+=`<div class="sm" style="color:var(--warn);margin-top:6px">Возможное пересечение с месячными: ${fmtShort(hits[0])}${hits.length>1?' - '+fmtShort(hits[hits.length-1]):''}</div><div class="dim sm">Это прогноз, схема приёма не меняется.</div>`;
     }
     h+=`</div>`;
   });
@@ -638,9 +620,9 @@ function bindView(){
     const wasEnded=S.ended[e.start];delete S.ended[e.start];save();render();
     toast('Отметки убраны',()=>{for(const k in saved){S.days[k]=S.days[k]||{sym:[],note:''};S.days[k].flow=saved[k]}if(wasEnded)S.ended[e.start]=true;save();render()});
   }});
-  document.querySelectorAll('[data-skip]').forEach(b=>armed(b,()=>{P().skip=P().skip||{};P().skip[b.dataset.skip]=true;save();render();toast('Пачка без '+(P().type==='placebo'?'плацебо':'перерыва'),()=>{delete P().skip[b.dataset.skip];save();render()})}));
+  document.querySelectorAll('[data-skip]').forEach(b=>armed(b,()=>{P().skip=P().skip||{};P().skip[b.dataset.skip]=true;save();render();toast('Пачка без '+(P().type==='placebo'?'плацебо':'перерыва'),()=>{delete P().skip[b.dataset.skip];save();render()})},'Меняем календарь и напоминания. Подтверди ещё раз.'));
   document.querySelectorAll('[data-unskip]').forEach(b=>b.onclick=()=>{delete P().skip[b.dataset.unskip];save();render();toast('Перерыв вернулся')});
-  document.querySelectorAll('[data-skipnow]').forEach(b=>armed(b,()=>{const t=today(),old=[...P().packs],st=P().stock;startPack(t);toast('Новая пачка с сегодня',()=>{P().packs=old;P().stock=st;save();render()})}));
+  document.querySelectorAll('[data-skipnow]').forEach(b=>armed(b,()=>{const t=today(),old=[...P().packs],st=P().stock;startPack(t);toast('Новая пачка с сегодня',()=>{P().packs=old;P().stock=st;save();render()})},'Меняем календарь и напоминания. Подтверди ещё раз.'));
   const pb=$('#petb');if(pb)pb.onclick=()=>openDesign('pets');apkBind();
   document.querySelectorAll('[data-brk]').forEach(b=>b.onclick=()=>{S.brk=S.brk||{};S.brk[b.dataset.brk]=true;save();render();toast('Хорошо, перерыв как обычно')});
   document.querySelectorAll('[data-dism]').forEach(b=>b.onclick=()=>{S.dism=S.dism||{};S.dism[b.dataset.dism]=1;save();render()});
@@ -648,7 +630,7 @@ function bindView(){
   document.querySelectorAll('[data-vdel]').forEach(b=>armed(b,()=>{S.visits.splice(+b.dataset.vdel,1);save();render()}));
   document.querySelectorAll('[data-plan-add]').forEach(b=>b.onclick=()=>openPlan());
   document.querySelectorAll('[data-plan-del]').forEach(b=>armed(b,()=>{S.plans.splice(+b.dataset.planDel,1);save();render()}));
-  document.querySelectorAll('[data-plan-fix]').forEach(b=>armed(b,()=>{const pl=S.plans[+b.dataset.planFix],f=planFix(pl);if(f&&f.packs.length){P().skip=P().skip||{};f.packs.forEach(x=>P().skip[x]=true);save();render();toast('Месячные отменены в '+f.packs.length+' '+plural(f.packs.length,'пачке','пачках','пачках'))}}));
+
   const np=$('#newpack');if(np)np.onclick=()=>startPack(today());
   const search=$('#nsearch');
   if(search){
@@ -673,7 +655,7 @@ function bindView(){
   }
   const e2=$('#exp2');if(e2)e2.onclick=doctorSummary;
 }
-function armed(b,fn){let arm=false;const txt=b.innerHTML;b.onclick=()=>{if(!arm){arm=true;b.textContent='Точно? Нажми ещё раз';setTimeout(()=>{arm=false;b.innerHTML=txt},4000);return}fn()}}
+function armed(b,fn,prompt='Точно? Нажми ещё раз'){let arm=false;const txt=b.innerHTML;b.onclick=()=>{if(!arm){arm=true;b.textContent=prompt;setTimeout(()=>{arm=false;b.innerHTML=txt},4000);return}fn()}}
 function padsOf(e){let t=0;for(let x=e.start;x<=e.end;x=add(x,1))t+=(S.days[x]||{}).pads||0;return t}
 function medNames(){const c={};Object.values(S.days).forEach(d=>(d.meds||[]).forEach(m=>c[m.n]=(c[m.n]||0)+1));return Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,8)}
 function symList(){return Array.isArray(S.symList)?S.symList:SYM}
@@ -771,7 +753,7 @@ function openDay(k){
   <div class="day-measurements"><label>Вес, кг<input id="wt" type="number" step="0.1" min="20" max="250" inputmode="decimal" value="${esc(dd.w||'')}"></label>
   <label>Температура, °C<input id="tp" type="number" step="0.1" min="34" max="42" inputmode="decimal" value="${esc(dd.temp||'')}"></label></div>
   <label class="row day-intimacy"><input type="checkbox" id="sx" ${dd.sx?'checked':''}> Была близость без презерватива</label>
-  <div class="dim sm">Учитывается в подсказках при пропуске таблетки.</div>
+  <div class="dim sm">Личная отметка дневника.</div>
   ${S.mode==='pill'?`<button class="btn small day-new-pack" id="np">С этого дня начала новую пачку</button>`:''}
   `,{inline:true})}
   <div class="sheet-footer"><button class="btn main" id="ok">Сохранить запись</button></div>`;
@@ -849,23 +831,16 @@ function openDay(k){
 
 function openHelp(which){
   const miss=`<h2>Если пропустила таблетку</h2><div class="help">
-  <p><b>Главное - открой инструкцию именно к своей пачке</b>: правила у разных КОК немного отличаются. Ниже - общая схема для большинства комбинированных таблеток.</p>
-  <p><b>Опоздание меньше 12 часов</b> - выпей, как только вспомнила, следующую - в обычное время. Защита сохраняется.</p>
-  <p><b>Опоздание больше 12 часов</b> - выпей последнюю пропущенную сразу, даже если это 2 таблетки в один день. Дальше - как обычно. Следующие 7 дней нужна дополнительная защита (презерватив). Что ещё делать, зависит от недели:</p>
-  <ul><li><b>1-я неделя</b> (дни 1-7): если в предыдущие 7 дней был секс без презерватива - есть риск беременности, лучше написать гинекологу.</li>
-  <li><b>2-я неделя</b> (дни 8-14): если до этого 7 дней пила без пропусков, обычно доп. защита не нужна.</li>
-  <li><b>3-я неделя</b> (дни 15-21): часто советуют не делать перерыв / не пить плацебо, а сразу начать новую пачку. Сверься с инструкцией.</li></ul>
-  <p><b>Пропустила плацебо</b> - не страшно, просто выбрось пропущенную и продолжай.</p>
-  <p><b>Рвота или сильный понос в первые 3-4 часа после таблетки</b> - считается, как будто таблетку не выпила.</p>
-  <p class="dim">Это не замена врачу. Если сомневаешься - звони/пиши гинекологу.</p></div>`;
+  <p>Луна ведёт записи и напоминает о приёме, но не определяет, что делать при пропуске, опоздании или других обстоятельствах.</p>
+  <p>Сверься с инструкцией именно своего препарата. Если сомневаешься или нужна помощь, обратись к врачу или фармацевту.</p></div>`;
   const gen=`<h2>Как пользоваться</h2><div class="help">
-  <p>💊 <b>Каждый вечер</b> жми "Выпила" на главной. Кольцо показывает всю пачку: розовым - выпитые, красным - пропуски, серым - ${P().type==='break'?'перерыв':'плацебо'}.</p>
+  <p>💊 <b>После приёма</b> жми "Выпила" на главной. Кольцо показывает всю пачку: красным - дни без отметки, серым - ${P().type==='break'?'перерыв':'плацебо'}.</p>
   <p>🩸 <b>Месячные</b>: жми "Начало месячных", потом каждый день приложение спросит, идут ли ещё. Прошлые дни можно отметить в календаре. Длину цикла и месячных меняй в настройках ⚙︎.</p>
-  <p>💊 <b>Расписание пачки</b>: кнопка "Пропустить плацебо" или "Пропустить перерыв" меняет расписание следующей пачки, но не удаляет отметки месячных.</p>
-  <p>📦 <b>Новая пачка</b> начинается сама после последней таблетки. Если начала раньше или позже - открой этот день в календаре и нажми "С этого дня начала новую пачку".</p>
+  <p>💊 <b>Расписание пачки</b>: Отрази уже выбранную схему кнопкой "Пропустить плацебо" или "Пропустить перерыв". Это меняет календарь и напоминания, а не назначения или отметки месячных.</p>
+  <p>📦 <b>Новая пачка</b> отображается автоматически по календарному расписанию. Если начала раньше или позже - открой этот день в календаре и нажми "С этого дня начала новую пачку".</p>
   <p>⏰ <b>Напоминание.</b> ${APP?'Уведомления о таблетке и месячных включаются в настройках ⚙︎ → "Уведомления".':'В браузере Луна не умеет будить телефон, поэтому поставь обычный будильник на '+P().time+'. В приложении для Android (apk) будут настоящие уведомления.'}</p>
   <p>🔒 <b>Данные</b> хранятся на устройстве. Подключите Яндекс Диск в настройках, если нужна синхронизация.</p>
-  <p>Почему нет "овуляции" и "фертильных дней": на КОК овуляции нет, и такие прогнозы только путают.</p>
+  <p>Луна не определяет овуляцию и не оценивает защиту от беременности.</p>
   <button class="btn full" id="tomiss" style="margin-top:8px">Что делать при пропуске</button></div>`;
   sheet(which==='miss'?miss:gen,(sh,close)=>{const b=sh.querySelector('#tomiss');if(b)b.onclick=()=>{close();openHelp('miss')}});
 }
@@ -881,11 +856,11 @@ function packSkipCtrl(pi,t){
   if(pi.active){
     const rest=P().type==='placebo'?'плацебо':'перерыв';
     return `<div class="pack-skip-bar">
-      <button type="button" class="pack-skip-chip" data-skip="${pi.start}" title="Пропустить ${rest} и начать новую пачку ${fmt(add(pi.start,P().active))}">Пропустить ${rest}</button>
+      <button type="button" class="pack-skip-chip" data-skip="${pi.start}" title="Изменить только расписание по выбранной схеме: пропустить ${rest} и начать новую пачку ${fmt(add(pi.start,P().active))}">Пропустить ${rest}</button><span class="dim sm">Отметка выбранной схемы в календаре</span>
     </div>`;
   }
   return `<div class="pack-skip-bar">
-    <button type="button" class="pack-skip-chip" data-skipnow>Начать новую пачку сегодня</button>
+    <button type="button" class="pack-skip-chip" data-skipnow>Начать новую пачку сегодня</button><span class="dim sm">Отметка выбранной схемы в календаре</span>
   </div>`;
 }
 function skipBtn(pi,t){return packSkipCtrl(pi,t)}
@@ -1144,7 +1119,7 @@ function setupView(){
   <div class="seg" id="mode"><button data-m="pill" class="on">Пью КОК</button><button data-m="natural">Без таблеток</button></div>
   <div id="sp">
     <label class="f">Какие таблетки?</label><input id="pn" value="Ярина Плюс">
-    <label class="f" for="ps">Схема приёма</label><select id="ps">${PRESETS.map(x=>`<option value="${x.id}">${x.name} - ${x.hint}</option>`).join('')}</select>
+    <label class="f" for="ps">Схема по инструкции препарата</label><select id="ps">${PRESETS.map(x=>`<option value="${x.id}">${x.name} - ${x.hint}</option>`).join('')}</select>
     <label class="f">Во сколько пьёшь?</label><input id="pt" type="time" value="21:00">
     <label class="f">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" max="28" value="1">
     <div class="dim sm" style="margin-top:4px">Посмотри на пачку: номер сегодняшней (даже если ещё не выпила)</div>
@@ -1177,7 +1152,7 @@ function petSay(t){
   if(cp&&cp.today)return{m:'cozy',s:pickBy(['Грелку уже нагрела 🫖',`${cp.day}-й день. Я рядом 💗`,'Сегодня можно помедленнее','Плед, чай и сериал?','Обнимаю вместе с грелкой'],seed)};
   if(pi&&pi.active&&!S.taken[t]){const late=(now-schedAt(t))/36e5;if(late>=0)return{m:'idle',s:`Таблетка ждёт 💊 (было в ${P().time})`};if(late>-3)return{m:'idle',s:`Таблетка сегодня в ${P().time} 💊`}}
   if(pi&&S.taken[t])return{m:'happy',s:pickBy(['Таблетка выпита ✨','Галочка на месте!','Отмечено, молодец 💊','Всё по плану ✨'],seed)};
-  const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=3)return{m:'idle',s:`Через ${d} ${plural(d,'день','дня','дней')} месячные. Запасы на месте?`}}
+  const ns=nextBleedStart(t);if(ns){const d=diff(t,ns);if(d>=1&&d<=3)return{m:'idle',s:`Через ${d} ${plural(d,'день','дня','дней')} могут начаться месячные. Запасы на месте?`}}
   if(h>=23)return{m:'sleep',s:'Пора баиньки 🌙'};
   const cd=cycleDay(t);
   return{m:'idle',s:pickBy([cd?`День цикла ${cd}. Всё спокойно 🌙`:'Привет! 🌙','Я тут 🐾','Как ты сегодня?',h<12?'Доброе утро ☀️':'Хорошего вечера ✨'],seed)};
@@ -1217,11 +1192,11 @@ function nativeSchedule(){
         if(at>cutoff)out.push({...pill,id:'p'+k,at});
         if(N.again&&at+2*36e5>cutoff)out.push({...pill,id:'p2'+k,at:at+2*36e5});
       }
-      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>cutoff)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Делаем перерыв или отменяем месячные?'})}
+      if(N.last&&pi&&pi.active&&!pi.skipped&&P().inactive>0&&pi.day===P().active&&!(S.brk||{})[pi.start]){const d=parse(k);d.setHours(12,0,0,0);if(+d>cutoff)out.push({id:'l'+k,at:+d,title:'Сегодня последняя активная таблетка',text:'Проверь календарное расписание в Луне.'})}
     }
     const tomorrow=add(k,1);
     const periodTomorrow=N.period&&(estimate?pillBleedCandidates(tomorrow,estimate).some(x=>x.date===tomorrow&&!estimate.owners.has(x.owner)):predBleed(tomorrow)&&!predBleed(k));
-    if(periodTomorrow&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'Завтра месячные 🩸',text:'Проверь запас прокладок и обезболивающего'})}
+    if(periodTomorrow&&!(S.days[k]||{}).flow){const d=parse(k);d.setHours(10,0,0,0);if(+d>cutoff)out.push({id:'b'+k,at:+d,title:'По прогнозу, месячные могут начаться завтра 🩸',text:'Проверь запас средств гигиены'})}
   }
   if (!pillBridge) {
     try { AndroidApp.setSchedule(JSON.stringify(out)); } catch (e) {}
@@ -1258,7 +1233,7 @@ function notifControls(){
   let ok=true;try{ok=AndroidApp.notificationsAllowed()}catch(e){}
   const cb=(k,txt)=>`<label class="set-check"><input type="checkbox" data-nf="${k}" ${N[k]?'checked':''}> ${txt}</label>`;
   return `${ok?'':'<div class="sm" style="color:var(--warn)">Android пока не разрешил Луне уведомления. <button class="btn small" id="nfask" style="margin-top:6px">Разрешить</button></div>'}
-  ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная: перерыв или отменить?'):''}
+  ${S.mode==='pill'?cb('pill','Таблетка — в '+P().time)+cb('again','Повторить через 2 часа, если не отмечена')+cb('last','Последняя активная по расписанию'):''}
   ${cb('period','За день до месячных')}
   <div class="dim sm" style="margin-top:6px">На заблокированном экране видно только «Луна».</div>`;
 }
@@ -1482,7 +1457,7 @@ function doctorSummary(){
   let t='Сводка за 6 месяцев ('+fmt(from)+' - '+fmt(today())+')\n';
   if(S.mode==='pill'){let exp=0,ok=0,late=0;for(let k=from;k<today();k=add(k,1)){if(S.since&&k<S.since)continue;const pi=packInfo(k);if(!pi||!pi.active)continue;exp++;if(S.taken[k]){ok++;if(lateH(k)>=12)late++}}
     t+='Препарат: '+P().name+', схема '+P().active+'+'+P().inactive+(P().inactive?(P().type==='placebo'?' плацебо':' перерыв'):'')+', приём в '+P().time+'\n';
-    if(exp)t+='Активных таблеток выпито: '+ok+' из '+exp+', пропусков: '+(exp-ok)+', опозданий >12 ч: '+late+'\n';}
+    if(exp)t+='Отметок приёма активных таблеток: '+ok+' из '+exp+', без отметки приёма: '+(exp-ok)+', отметок позже плана на 12 ч и более: '+late+'\n';}
   t+='\nКровотечения:\n';
   eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., максимум "'+FLOW[e.max]+'"'+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
   const md=[];Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
