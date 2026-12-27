@@ -77,17 +77,11 @@ public class ReminderInstrumentation extends Instrumentation {
         return taken == null ? "{}" : taken.toString();
     }
 
-    private String markedDoseDay(String takenJson) throws Exception {
-        org.json.JSONObject taken = new org.json.JSONObject(takenJson);
-        if (taken.length() < 1) throw new AssertionError("Expected a marked dose: " + takenJson);
-        String latest = null;
-        java.util.Iterator<String> keys = taken.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            if (key.matches("\\d{4}-\\d{2}-\\d{2}") && (latest == null || key.compareTo(latest) > 0)) latest = key;
-        }
-        if (latest == null) throw new AssertionError("Marked dose day missing: " + takenJson);
-        return latest;
+    private String scheduledDoseDay(WebView web) throws Exception {
+        String day = evaluate(web, "(P().packs||[]).slice(-1)[0]||today()").replace("\"","");
+        if (day == null || !day.matches("\\d{4}-\\d{2}-\\d{2}"))
+            throw new AssertionError("Scheduled dose day missing: " + day);
+        return day;
     }
 
     private boolean sameTaken(String before) throws Exception {
@@ -229,19 +223,19 @@ public class ReminderInstrumentation extends Instrumentation {
                 String day = evaluate(web,"today()").replace("\"","");
                 if (!queued.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing after primary: " + queued);
             } else if ("reopen".equals(phase)) {
-                waitFor(web, "typeof nativeSchedule==='function' && Object.values(S.days||{}).some(d=>d&&d.note==='keep')");
+                waitFor(web, "typeof nativeSchedule==='function' && P().packs && P().packs.length && S.days[P().packs[P().packs.length-1]] && S.days[P().packs[P().packs.length-1]].note==='keep'");
                 evaluate(web, "nativeSchedule()");
                 String items = Notifier.prefs(getTargetContext()).getString("items", "[]");
-                // Timezone/TIME_SET can move civil today(); the delivered dose day stays in taken.
-                String day = markedDoseDay(takenBefore);
+                // Timezone/TIME_SET can move civil today(); the delivered pack day stays put.
+                String day = scheduledDoseDay(web);
                 if (items.contains("\"p"+day+"\""))
                     throw new AssertionError("Primary was requeued after reopen: " + items);
-                if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing for " + day + " taken=" + takenBefore + ": " + items);
+                if (!items.contains("\"p2"+day+"\"")) throw new AssertionError("Intentional repeat missing for " + day + ": " + items);
                 if (!sameTaken(takenBefore)) throw new AssertionError("Dose mark changed");
                 String delivered = Notifier.prefs(getTargetContext()).getString("delivered", "{}");
                 if (!delivered.contains("|primary")) throw new AssertionError("Delivery id lost: " + delivered);
             } else if ("snooze".equals(phase)) {
-                String day = markedDoseDay(takenBefore);
+                String day = scheduledDoseDay(web);
                 String target = new org.json.JSONArray("["+evaluate(web,"doseTarget('"+day+"')")+"]").getString(0);
                 android.app.Notification note = posted(target);
                 if (note == null || note.actions == null || note.actions.length < 2)
