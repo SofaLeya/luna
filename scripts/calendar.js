@@ -40,7 +40,7 @@ function calendarDetail(focus, now, startsList, cycle, active) {
   const pill = calendarPill(focus,now);
   const plans = (S.plans||[]).filter(plan=>focus>=plan.from&&focus<=plan.to);
   const status = [
-    day.flow ? `Кровотечение: ${FLOW[day.flow]||'отмечено'}` : predicted ? 'Прогноз месячных' : '',
+    day.flow ? ((S.autoPeriodDays||{})[focus] ? 'Месячные, интенсивность не указана' : `Кровотечение: ${FLOW[day.flow]||'отмечено'}`) : predicted ? 'Прогноз месячных' : '',
     fertile && !day.flow ? 'Прогноз фертильных дней · не для контрацепции' : '', pill?.label,
     day.mood && `Настроение: ${esc(day.mood)}`,
     day.sym?.length && `Симптомы: ${esc(day.sym.join(', '))}`,

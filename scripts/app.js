@@ -105,9 +105,48 @@ function takenAt(t){return t&&typeof t.at==='string'&&t.at?t.at:null}
 function takenClock(t){const at=takenAt(t);return at?new Date(at).toTimeString().slice(0,5):''}
 function lateH(k){const t=S.taken[k],at=takenAt(t);if(!at)return null;return (new Date(at)-schedAt(k))/36e5}
 const DRAFT_KEY='luna-draft';
-function draftRead(){try{return JSON.parse(localStorage.getItem(DRAFT_KEY)||'null')}catch(e){return null}}
-function draftWrite(val){try{if(val)localStorage.setItem(DRAFT_KEY,JSON.stringify(val));else localStorage.removeItem(DRAFT_KEY)}catch(e){}}
-function draftClear(kind,id){const cur=draftRead();if(!cur)return;if(!kind||(cur.kind===kind&&(id==null||cur.id===id)))draftWrite(null)}
+function draftBag(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null');
+    if(!raw)return {};
+    if(raw.drafts&&typeof raw.drafts==='object'&&!Array.isArray(raw.drafts))return raw.drafts;
+    if(raw.kind)return {[raw.kind+':'+(raw.id==null?'':raw.id)]:raw};
+    return {};
+  }catch(e){return {}}
+}
+function draftSlot(kind,id){return kind+':'+(id==null?'':id)}
+function draftRead(kind,id){
+  const bag=draftBag();
+  if(kind==null)return Object.keys(bag).length?bag:null;
+  return bag[draftSlot(kind,id)]||null;
+}
+function draftStore(bag){
+  try{
+    if(!bag||!Object.keys(bag).length)localStorage.removeItem(DRAFT_KEY);
+    else localStorage.setItem(DRAFT_KEY,JSON.stringify({v:2,drafts:bag}));
+  }catch(e){}
+}
+function draftWrite(val){
+  if(!val){draftStore(null);return}
+  const bag=draftBag();
+  bag[draftSlot(val.kind,val.id)]=val;
+  draftStore(bag);
+}
+function draftClear(kind,id){
+  if(!kind){draftStore(null);return}
+  const bag=draftBag();
+  delete bag[draftSlot(kind,id)];
+  draftStore(bag);
+}
+function snapS(){return JSON.stringify(S)}
+function restoreS(raw){S=fixS(JSON.parse(raw));if(typeof storeApplyGone==='function')storeApplyGone(S)}
+function commitS(apply){
+  const prev=snapS();
+  apply();
+  if(save())return true;
+  restoreS(prev);
+  return false;
+}
 // Learn only from recorded withdrawal episodes, one onset per real hormone-free interval.
 function withdrawalOwner(k){
   const pi=packInfo(k);
@@ -532,8 +571,8 @@ function visitsCard(){
   return h+`<button class="btn small full" data-vadd style="margin-top:10px">+ Добавить визит</button></div>`;
 }
 function openVisit(){
-  const draft=draftRead();
-  const start=draft&&draft.kind==='visit'?draft:{type:VTYPES[0],date:today(),note:''};
+  const draft=draftRead('visit','new');
+  const start=draft||{type:VTYPES[0],date:today(),note:''};
   const baseline=JSON.stringify({type:VTYPES[0],date:today(),note:''});
   const read=sh=>({type:sh.dataset.vt||start.type,date:sh.querySelector('#vd').value,note:sh.querySelector('#vn').value});
   let persist=()=>{}, onHide=()=>{};
@@ -551,8 +590,9 @@ function openVisit(){
     sh.querySelector('#ok').onclick=()=>{
       if(saved)return;
       const d=sh.querySelector('#vd').value;if(!d){toast('Выбери дату');return}
-      saved=true;S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()});
-      save();draftClear('visit','new');close(true);toast('Добавлено');
+      saved=true;
+      if(!commitS(()=>{S.visits=S.visits||[];S.visits.push({id:storeNewId(),date:d,type:tp,note:sh.querySelector('#vn').value.trim()})})){saved=false;return}
+      draftClear('visit','new');close(true);toast('Добавлено');
     };
   },{isDirty:()=>{
     const sh=document.querySelector('.sheet-bg .sheet');
@@ -607,8 +647,8 @@ function plansCard(){
 }
 function openPlan(){
   const t=today();
-  const draft=draftRead();
-  const start=draft&&draft.kind==='plan'?draft:{name:'',from:t,to:add(t,6)};
+  const draft=draftRead('plan','new');
+  const start=draft||{name:'',from:t,to:add(t,6)};
   const baseline=JSON.stringify({name:'',from:t,to:add(t,6)});
   const read=sh=>({name:sh.querySelector('#pln').value,from:sh.querySelector('#plf').value,to:sh.querySelector('#plt').value});
   let persist=()=>{}, onHide=()=>{};
@@ -623,8 +663,9 @@ function openPlan(){
     sh.querySelector('#ok').onclick=()=>{
       if(saved)return;
       let f=sh.querySelector('#plf').value,to=sh.querySelector('#plt').value||f;if(!f){toast('Выбери даты');return}if(to<f)[f,to]=[to,f];
-      saved=true;S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to});
-      save();draftClear('plan','new');close(true);toast('Добавлено');
+      saved=true;
+      if(!commitS(()=>{S.plans=S.plans||[];S.plans.push({id:storeNewId(),name:sh.querySelector('#pln').value.trim(),from:f,to})})){saved=false;return}
+      draftClear('plan','new');close(true);toast('Добавлено');
     };
   },{isDirty:()=>{
     const sh=document.querySelector('.sheet-bg .sheet');
@@ -763,7 +804,7 @@ function clean(k){
 function markPill(k){
   if(k>today()){toast('Будущий приём можно только запланировать');return}
   if(S.taken[k]){toast('Уже отмечено сегодня');return}
-  S.taken[k]={at:new Date().toISOString()};save();
+  if(!commitS(()=>{S.taken[k]={at:k===today()?new Date().toISOString():null}}))return;
   const lh=lateH(k);
   const cell=document.querySelector(`.blister-cell[data-blister-date="${k}"]`);
   if(cell){
@@ -776,10 +817,12 @@ function markPill(k){
 }
 function newPackId(){return Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')}
 function startPack(k){
-  P().packIds={...P().packIds,[k]:newPackId()};
-  P().packs=P().packs.filter(p=>p!==k);P().packs.push(k);P().packs.sort();
-  if(P().stock!==null&&P().stock>0)P().stock--;
-  save();render();toast('Новая пачка с '+fmt(k));
+  if(!commitS(()=>{
+    P().packIds={...P().packIds,[k]:newPackId()};
+    P().packs=P().packs.filter(p=>p!==k);P().packs.push(k);P().packs.sort();
+    if(P().stock!==null&&P().stock>0)P().stock--;
+  }))return;
+  render();toast('Новая пачка с '+fmt(k));
 }
 
 /* ---------- окна ---------- */
@@ -848,8 +891,7 @@ function sheet(html,onBind,{onClose,swipe=true,isDirty,onDiscard}={}){
 
 function openDay(k){
   const previous=S.days[k]||{};
-  const savedDraft=draftRead();
-  const draft=savedDraft&&savedDraft.kind==='day'&&savedDraft.id===k?savedDraft:null;
+  const draft=draftRead('day',k);
   const dd=Object.assign({flow:0,sym:[],note:'',mood:'',pads:0,meds:[],w:0,temp:0,sx:false},previous,draft&&draft.dd||{});
   dd.sym=[...(dd.sym||[])];
   dd.meds=[...(dd.meds||[])];
@@ -858,14 +900,16 @@ function openDay(k){
   const future=k>today();
   let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged);
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
+  const keptFacts=future&&(previous.flow||previous.sym?.length||previous.mood||previous.w||previous.temp||previous.pads||previous.meds?.length||previous.sx);
   const html=`<h2>Запись · ${fmt(k)} ${parse(k).getFullYear()}</h2>
   ${cd?`<p class="mut sm day-cycle">День цикла ${cd}</p>`:''}${pill}
-  <h4>Кровотечение</h4><div class="chips" id="fl">${FLOW.map((f,i)=>`<button class="chip flow-${i} ${dd.flow===i?'on':''}" aria-pressed="${dd.flow===i}" data-f="${i}">${f}</button>`).join('')}</div>
+  ${future?'':`<h4>Кровотечение</h4><div class="chips" id="fl">${FLOW.map((f,i)=>`<button class="chip flow-${i} ${dd.flow===i?'on':''}" aria-pressed="${dd.flow===i}" data-f="${i}">${f}</button>`).join('')}</div>
   <h4>Настроение</h4><div class="chips">${MOOD.map(m=>`<button class="chip ${dd.mood===m?'on':''}" aria-pressed="${dd.mood===m}" data-mo="${m}">${m}</button>`).join('')}</div>
-  <h4>Симптомы</h4><div class="chips" id="sy">${[...symList(),...dd.sym.filter(x=>!symList().includes(x))].map(s=>`<button class="chip ${dd.sym.includes(s)?'on':''}" aria-pressed="${dd.sym.includes(s)}" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+  <h4>Симптомы</h4><div class="chips" id="sy">${[...symList(),...dd.sym.filter(x=>!symList().includes(x))].map(s=>`<button class="chip ${dd.sym.includes(s)?'on':''}" aria-pressed="${dd.sym.includes(s)}" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>`}
   <label class="f" for="nt">Заметка</label><textarea id="nt" placeholder="Что важно запомнить об этом дне?">${esc(dd.note||'')}</textarea>
-  ${future?'<p class="dim sm" id="day-plan">Будущий день: можно записать план, фактический приём сюда не ставится.</p>':''}
-  ${disclosure('day-extra','Дополнительные сведения',`
+  ${future?'<p class="dim sm" id="day-plan">Будущий день: можно записать план или заметку. Факты приёма, симптомов, кровотечения и измерений сюда не ставятся.</p>':''}
+  ${keptFacts?'<p class="dim sm" id="day-kept">Ранее записанные сведения этого дня сохранены и здесь не меняются.</p>':''}
+  ${future?'':disclosure('day-extra','Дополнительные сведения',`
   <h4>Средства гигиены за день</h4><div class="row"><div class="step" id="padst"><button type="button" data-pd="-1" aria-label="Убрать одно средство">−</button><b id="padv">${dd.pads||0}</b><span class="mut">шт.</span><button type="button" data-pd="1" aria-label="Добавить одно средство">+</button></div><span class="dim sm">прокладки, тампоны, смены чаши</span></div>
   <h4>Обезболивающее</h4><div id="medl"></div>
   <div class="med-fields"><label>Название<input id="mdn" list="mdl" placeholder="Например, нурофен"></label><label>Время<input id="mdt" type="time"></label><button class="btn small" id="mda">Добавить препарат</button></div>
@@ -888,7 +932,8 @@ function openDay(k){
       if(field('#wt'))dd.w=weight>0?Math.round(weight*10)/10:0;
       if(field('#tp'))dd.temp=temp>0?temp:0;
       if(field('#sx'))dd.sx=field('#sx').checked;
-      if(snap()!==baseline)draftWrite({kind:'day',id:k,dd:{flow:dd.flow,sym:[...dd.sym],note:dd.note,mood:dd.mood,pads:dd.pads,meds:[...dd.meds],w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged});
+      const pending=field('#mdn')?.value.trim()||'';
+      if(snap()!==baseline||pending)draftWrite({kind:'day',id:k,dd:{flow:dd.flow,sym:[...dd.sym],note:dd.note,mood:dd.mood,pads:dd.pads,meds:[...dd.meds],w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged,pendingMed:pending,pendingTime:field('#mdt')?.value||''});
     };
     const updatePressed=(button,active)=>{
       button.classList.toggle('on',active);button.setAttribute('aria-pressed',active);
@@ -898,11 +943,16 @@ function openDay(k){
     sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads;persist()});
     const medList=field('#medl');
     const drawMeds=()=>{
+      if(!medList)return;
       medList.innerHTML=dd.meds.map((m,i)=>`<div class="kv"><span>${esc(m.n)}</span><span class="v">${esc(m.t||'')} <button data-mdx="${i}" aria-label="Удалить ${esc(m.n)}">✕</button></span></div>`).join('');
       medList.querySelectorAll('[data-mdx]').forEach(b=>b.onclick=()=>{dd.meds.splice(+b.dataset.mdx,1);drawMeds();persist()});
     };
-    drawMeds();field('#mdt').value=k===today()?new Date().toTimeString().slice(0,5):'';
-    field('#mda').onclick=()=>{
+    drawMeds();
+    if(field('#mdt'))field('#mdt').value=draft?.pendingTime|| (k===today()?new Date().toTimeString().slice(0,5):'');
+    if(field('#mdn')&&draft?.pendingMed)field('#mdn').value=draft.pendingMed;
+    if(field('#mdn'))field('#mdn').oninput=persist;
+    if(field('#mdt'))field('#mdt').oninput=persist;
+    if(field('#mda'))field('#mda').onclick=()=>{
       const name=field('#mdn').value.trim();if(!name){field('#mdn').focus();return}
       dd.meds.push({n:name,t:field('#mdt').value});field('#mdn').value='';drawMeds();persist();
     };
@@ -915,7 +965,7 @@ function openDay(k){
       updatePressed(b,index<0);persist();
     });
     field('#nt').oninput=persist;
-    field('#wt').oninput=persist;field('#tp').oninput=persist;field('#sx').onchange=persist;
+    if(field('#wt'))field('#wt').oninput=persist;if(field('#tp'))field('#tp').oninput=persist;if(field('#sx'))field('#sx').onchange=persist;
     const drawPill=()=>{
       const container=field('#day-pill');
       const clock=takenClock(taken);
@@ -944,6 +994,13 @@ function openDay(k){
     window.addEventListener('pagehide',persist);
     const store=()=>{
       dd.note=field('#nt').value.trim();
+      if(future){
+        const record={...S.days[k]};
+        if(dd.note)record.note=dd.note;else delete record.note;
+        if(Object.keys(record).length)S.days[k]=record;else delete S.days[k];
+        if(S.days[k])clean(k);
+        return;
+      }
       const weight=parseFloat(field('#wt').value), temp=parseFloat(field('#tp').value);
       dd.w=weight>0?Math.round(weight*10)/10:0;
       dd.temp=temp>0?temp:0;
@@ -954,6 +1011,7 @@ function openDay(k){
         if(!m3eq(dd[name],previous[name]??defValue))record[name]=dd[name];
       }
       if(Object.keys(record).length){S.days[k]=record;clean(k)}
+      if(dd.flow!==(previous.flow||0)&&S.autoPeriodDays)delete S.autoPeriodDays[k];
       if(pillChanged){
         if(k>today()){toast('Будущий приём можно только запланировать');return}
         if(taken)S.taken[k]=taken;
@@ -961,15 +1019,22 @@ function openDay(k){
       }
     };
     const start=field('#np');
-    if(start)start.onclick=()=>{store();draftClear('day',k);startPack(k);close(true)};
-    field('#ok').onclick=()=>{store();save();draftClear('day',k);close(true);toast('Запись сохранена')};
+    if(start)start.onclick=()=>{
+      if(!commitS(()=>store()))return;
+      draftClear('day',k);startPack(k);close(true);
+    };
+    field('#ok').onclick=()=>{
+      if(!commitS(()=>store()))return;
+      draftClear('day',k);close(true);toast('Запись сохранена');
+    };
     sh.classList.add('day-editor');
     bindDisclosures(sh);
     if(draft)persist();
   },{isDirty:()=>{
     const note=document.querySelector('#nt');
     if(note)dd.note=note.value;
-    return snap()!==baseline;
+    const pending=document.querySelector('#mdn')?.value.trim();
+    return snap()!==baseline||!!pending;
   },onDiscard:()=>draftClear('day',k),onClose:()=>{
     document.removeEventListener('visibilitychange',onHide);
     window.removeEventListener('pagehide',persist);
@@ -1283,8 +1348,9 @@ function openSettings(){
   });
 }
 
-const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false};
+const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false,holdStart:false};
 function setupView(){
+  if(setupW.step==='start'&&!setupW.holdStart&&Object.keys(S.days||{}).length)setupW.step='mode';
   const w=setupW, back=w.step!=='start'?`<button class="btn" id="setup-back" type="button">Назад</button>`:'';
   let body='';
   if(w.step==='start')body=`<h2 style="margin:0 0 10px">Как начнём?</h2>
@@ -1300,6 +1366,7 @@ function setupView(){
   else if(w.step==='natural')body=`<h2 style="margin:0 0 10px">Последние месячные</h2>
     <label class="f" for="ls">Когда начались последние месячные?</label><input id="ls" type="date" max="${today()}" value="${esc(w.last)}">
     <label class="row" style="margin-top:12px;gap:10px"><input type="checkbox" id="ls-mark" ${w.mark?'checked':''} style="width:20px;height:20px"> Отметить эти дни как месячные</label>
+    <p class="dim sm" id="ls-hint">${w.mark&&w.last?`Отметим ${Math.max(0,Math.min(periodLength(),diff(w.last,today())+1))} ${plural(Math.max(0,Math.min(periodLength(),diff(w.last,today())+1)),'день','дня','дней')}. Интенсивность можно уточнить позже.`:'Интенсивность заранее не считается введённой.'}</p>
     <button class="btn setup-choice" id="ls-unknown" type="button">Не помню / Начать без истории</button>
     <details class="set-nested"><summary>Длина цикла</summary>${cycBlock('natural',S.cyc)}</details>
     <div class="setup-actions">${back}<button class="btn main" id="go">Начать</button></div>`;
@@ -1309,7 +1376,7 @@ function setupView(){
     <div class="setup-actions">${back}<button class="btn main" id="setup-next">Далее</button></div>`;
   else body=`<h2 style="margin:0 0 10px">Время и номер</h2>
     <label class="f" for="pt">Во сколько пьёшь?</label><input id="pt" type="time" value="${esc(w.time)}">
-    <label class="f" for="pd">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" max="28" value="${esc(w.day)}">
+    <label class="f" for="pd">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" step="1" inputmode="numeric" value="${esc(w.day)}">
     <label class="row" style="margin-top:12px;gap:10px;font-size:15px"><input type="checkbox" id="prev" ${w.prev?'checked':''} style="width:20px;height:20px"> Предыдущие таблетки этой пачки выпиты</label>
     <div class="dim sm">Время прошлых приёмов не подставляется: отметка будет без точного часа.</div>
     <div class="setup-actions">${back}<button class="btn main" id="go">Начать</button></div>`;
@@ -1328,13 +1395,13 @@ function bindSetup(){
     if($('#ls-mark'))w.mark=$('#ls-mark').checked;
   };
   const goStep=step=>{keep();w.step=step;render()};
-  $('#setup-back')&&($('#setup-back').onclick=()=>goStep(w.step==='pill2'?'pill1':w.step==='pill1'||w.step==='natural'?'mode':'start'));
+  $('#setup-back')&&($('#setup-back').onclick=()=>{const next=w.step==='pill2'?'pill1':w.step==='pill1'||w.step==='natural'?'mode':'start';if(next==='start')w.holdStart=true;goStep(next)});
   document.querySelectorAll('[data-setup]').forEach(b=>b.onclick=()=>{
     if(b.dataset.setup==='fresh')goStep('mode');
     if(b.dataset.setup==='restore')$('#imf-setup').click();
     if(b.dataset.setup==='import')$('#pcf-setup').click();
   });
-  const diff=$('#setup-diff'); if(diff)diff.onclick=()=>sheet(`<h2>Копия и перенос</h2><p class="mut sm">Полная копия Луны возвращает дневник целиком. Перенос из «Мой календарь» только добавляет историю месячных и заметки. До подтверждения ничего не меняется.</p>`);
+  const diffBtn=$('#setup-diff'); if(diffBtn)diffBtn.onclick=()=>sheet(`<h2>Копия и перенос</h2><p class="mut sm">Полная копия Луны возвращает дневник целиком. Перенос из «Мой календарь» только добавляет историю месячных и заметки. До подтверждения ничего не меняется.</p>`);
   const im=$('#imf-setup'); if(im)im.onchange=e=>importData(e.target.files[0]);
   const pc=$('#pcf-setup'); if(pc)pc.onchange=e=>importPC(e.target.files[0]);
   document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{w.mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));const n=$('#setup-next');if(n)n.disabled=false});
@@ -1343,30 +1410,65 @@ function bindSetup(){
     if(w.step==='mode'){if(!w.mode)return;goStep(w.mode==='pill'?'pill1':'natural');return}
     if(w.step==='pill1'){if(!w.name.trim()||!w.preset){toast('Укажи название и схему');return}goStep('pill2')}
   });
-  if(w.step==='natural'){bindSteppers($('#app'),S.cyc,U);$('#ls-unknown').onclick=()=>{w.unknown=true;w.last='';w.mark=false;finishSetup()}}
-  $('#go')&&($('#go').onclick=finishSetup);
+  if(w.step==='natural'){
+    bindSteppers($('#app'),S.cyc,U);
+    const refreshHint=()=>{
+      keep();
+      const hint=$('#ls-hint');
+      if(!hint)return;
+      const n=w.last&&w.last<=today()?Math.max(0,Math.min(periodLength(),diff(w.last,today())+1)):0;
+      hint.textContent=w.mark&&n?`Отметим ${n} ${plural(n,'день','дня','дней')}. Интенсивность можно уточнить позже.`:'Интенсивность заранее не считается введённой.';
+    };
+    $('#ls')&&($('#ls').oninput=refreshHint);
+    $('#ls-mark')&&($('#ls-mark').onchange=$('#ls-mark').onclick=refreshHint);
+    $('#ls-unknown').onclick=()=>finishSetup({unknown:true});
+  }
+  $('#go')&&($('#go').onclick=()=>finishSetup());
 }
-function finishSetup(){
+function finishSetup(opts){
   if(storeShellMissing())return;
-  const w=setupW;
-  if($('#pn'))w.name=$('#pn').value; if($('#ps'))w.preset=$('#ps').value; if($('#pt'))w.time=$('#pt').value; if($('#pd'))w.day=$('#pd').value; if($('#prev'))w.prev=$('#prev').checked; if($('#ls'))w.last=$('#ls').value; if($('#ls-mark'))w.mark=$('#ls-mark').checked;
+  const w=setupW, unknown=!!(opts&&opts.unknown);
+  if(!unknown){
+    if($('#pn'))w.name=$('#pn').value; if($('#ps'))w.preset=$('#ps').value; if($('#pt'))w.time=$('#pt').value; if($('#pd'))w.day=$('#pd').value; if($('#prev'))w.prev=$('#prev').checked; if($('#ls'))w.last=$('#ls').value; if($('#ls-mark'))w.mark=$('#ls-mark').checked;
+  }else{w.unknown=true;w.last='';w.mark=false}
   if(w.mode==='pill'){
     if(!w.name.trim()||!w.preset){toast('Укажи название и схему');return}
     if(!w.time||!w.day){toast('Укажи время и номер таблетки');return}
     const x=PRESETS.find(z=>z.id===w.preset);if(!x){toast('Выбери схему');return}
-    S.mode='pill';
-    const p=P();p.name=w.name.trim();
-    Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=w.time;
-    const day=Math.min(L(),Math.max(1,+w.day||1));p.packs=[add(today(),-(day-1))];
-    if(w.prev)for(let i=1;i<day;i++){const k=add(today(),-i);if(packInfo(k).active||P().type==='placebo')S.taken[k]={at:null}}
+    const day=Number(w.day);
+    if(!Number.isInteger(day)||day<1||day>x.active+x.inactive){toast('Укажи целый номер таблетки в пределах схемы');return}
+    if(!commitS(()=>{
+      S.mode='pill';
+      const p=P();p.name=w.name.trim();
+      Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=w.time;
+      p.packs=[add(today(),-(day-1))];
+      if(w.prev)for(let i=1;i<day;i++){const k=add(today(),-i);if(packInfo(k).active||P().type==='placebo')S.taken[k]={at:null}}
+      if($('#cauto'))S.cyc.auto=$('#cauto').checked;
+      S.setup=true;S.since=S.since||today();
+    }))return;
   }else{
-    if(!w.unknown&&!w.last){toast('Укажи дату или выбери «Не помню»');return}
-    if(w.last&&!w.mark){toast('Чтобы записать месячные, подтверди отметку');return}
-    S.mode='natural';
-    if(w.last&&w.mark)for(let i=0;i<S.cyc.dur;i++){const k=add(w.last,i);if(k<=today())S.days[k]={flow:i<2?3:2,sym:[],note:''}}
+    if(!unknown&&!w.last){toast('Укажи дату или выбери «Не помню»');return}
+    if(!unknown&&w.last>today()){toast('Дата не позже сегодня');return}
+    if(!unknown&&w.last&&!w.mark){toast('Чтобы записать месячные, подтверди отметку');return}
+    if(!commitS(()=>{
+      S.mode='natural';
+      if(!unknown&&w.last&&w.mark){
+        S.autoPeriodDays=S.autoPeriodDays||{};
+        const count=periodLength();
+        for(let i=0;i<count;i++){
+          const k=add(w.last,i);
+          if(k>today())break;
+          if((S.days[k]||{}).flow)continue;
+          S.days[k]=S.days[k]||{sym:[],note:''};
+          S.days[k].flow=i===0?3:2;
+          S.autoPeriodDays[k]=w.last;
+        }
+      }
+      if($('#cauto'))S.cyc.auto=$('#cauto').checked;
+      S.setup=true;S.since=S.since||today();
+    }))return;
   }
-  if($('#cauto'))S.cyc.auto=$('#cauto').checked;
-  S.setup=true;S.since=today();setupW.step='start';save();render();
+  setupW.step='start';render();
 }
 
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)}
@@ -1742,23 +1844,27 @@ async function importPC(file,close){
     for(const n of (notes||[])){if(n&&/^\d{4}-\d\d-\d\d$/.test(n.date_str)&&n.note&&n.note.trim())nn++;if(n&&n.weight>0)nw++}
     confirmChange('Перенести историю?',`Будет добавлено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}. Это не полная копия Луны. До подтверждения дневник не изменится.`,()=>{
       np=0;nn=0;nw=0;
-      for(const p of per){
-        const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
-        const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
-        for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow)S.days[k].flow=i<2?3:2}
-        if(add(st,len-1)<t)S.ended[st]=true;
-      }
-      for(const n of (notes||[])){
-        const k=n.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(k))continue;
-        const d=S.days[k]=S.days[k]||{sym:[],note:''};
-        if(n.note&&n.note.trim()){const tx=n.note.trim();if(!(d.note||'').includes(tx)){d.note=d.note?d.note+'\n'+tx:tx;nn++}}
-        if(n.weight>0&&!d.w){d.w=Math.round(n.weight*0.45359237*10)/10;nw++}
-        if(n.temperature>0&&!d.temp){const tc=n.temperature>50?(n.temperature-32)*5/9:n.temperature;d.temp=Math.round(tc*10)/10}
-        if(n.symptom&&typeof n.symptom==='string'&&n.symptom.trim()){d.note=d.note?d.note+'\n'+n.symptom.trim():n.symptom.trim()}
-        clean(k);
-      }
-      if(!S.setup){S.setup=true;S.since=S.since||today();if(!S.mode)S.mode='natural'}
-      save();if(close)close();else render();toast(`Перенесено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}`);
+      const first=!S.setup;
+      if(!commitS(()=>{
+        for(const p of per){
+          const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
+          const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
+          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow)S.days[k].flow=i<2?3:2}
+          if(add(st,len-1)<t)S.ended[st]=true;
+        }
+        for(const n of (notes||[])){
+          const k=n.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(k))continue;
+          const d=S.days[k]=S.days[k]||{sym:[],note:''};
+          if(n.note&&n.note.trim()){const tx=n.note.trim();if(!(d.note||'').includes(tx)){d.note=d.note?d.note+'\n'+tx:tx;nn++}}
+          if(n.weight>0&&!d.w){d.w=Math.round(n.weight*0.45359237*10)/10;nw++}
+          if(n.temperature>0&&!d.temp){const tc=n.temperature>50?(n.temperature-32)*5/9:n.temperature;d.temp=Math.round(tc*10)/10}
+          if(n.symptom&&typeof n.symptom==='string'&&n.symptom.trim()){d.note=d.note?d.note+'\n'+n.symptom.trim():n.symptom.trim()}
+          clean(k);
+        }
+      }))return;
+      if(first){setupW.step='mode';setupW.mode='';setupW.holdStart=false;}
+      if(close)close();else render();
+      toast(`Перенесено: ${np} ${plural(np,'месячные','месячных','месячных')}, ${nn} ${plural(nn,'заметка','заметки','заметок')}${nw?', вес':''}`);
     });
   }catch(e){toast('Не получилось прочитать файл. Это точно копия из "Мой календарь"?')}
 }
@@ -1773,7 +1879,9 @@ function loadText(txt,close){
     const r=await storeApplyBackup(chk.data);
     if(!r.ok){toast(r.err);render();return}
     P().packIds=Object.fromEntries((P().packs||[]).map(start=>[start,(P().packIds||{})[start]||newPackId()]));
-    save();if(close)close();render();toast('Копия загружена');
+    if(!save()){render();return}
+    draftClear();
+    if(close)close();render();toast('Копия загружена');
   });
 }
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}

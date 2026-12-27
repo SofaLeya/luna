@@ -186,6 +186,202 @@ for (const width of [320, 390]) {
   });
 }
 
+test('мастер: «Не помню» не пишет прежнюю дату ни с галочкой, ни без неё', async ({ page }) => {
+  for (const mark of [false, true]) {
+    await page.goto('/index.html');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.click('#setup-start');
+    await page.click('[data-m="natural"]');
+    await page.click('#setup-next');
+    await page.fill('#ls', '2026-12-25');
+    if (mark) await page.check('#ls-mark');
+    await page.click('#ls-unknown');
+    await expect(page.locator('.hero')).toBeVisible();
+    expect(await page.evaluate(() => S.mode)).toBe('natural');
+    expect(await page.evaluate(() => Object.keys(S.days).length)).toBe(0);
+    await expect(page.locator('.hero .hb')).toContainText('Нет прогноза');
+  }
+});
+
+test('мастер: подтверждение даты сообщает число дней без чужой интенсивности', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.click('#setup-start');
+  await page.click('[data-m="natural"]');
+  await page.click('#setup-next');
+  await page.fill('#ls', '2026-12-25');
+  await page.check('#ls-mark');
+  await expect(page.locator('#ls-hint')).toContainText('Отметим 3');
+  await page.click('#go');
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(S.days).sort())).toEqual(['2026-12-25', '2026-12-26', '2026-12-27']);
+  await page.click('[data-tab=cal]');
+  await page.click('[data-cal-day="2026-12-25"]');
+  await expect(page.locator('.calendar-detail')).toContainText('интенсивность не указана');
+});
+
+test('импорт на чистом профиле спрашивает режим и не теряет историю', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.click('[data-setup="import"]');
+  await page.setInputFiles('#pcf-setup', path.join(__dirname, 'fixtures', 'sample.pc'));
+  await page.click('#cy');
+  await expect(page.locator('[data-m="natural"]')).toBeVisible();
+  await expect(page.locator('.hero')).toHaveCount(0);
+  expect(await page.evaluate(() => S.setup)).toBe(false);
+  expect(await page.evaluate(() => Object.keys(S.days).length)).toBeGreaterThan(0);
+  const days = await page.evaluate(() => JSON.stringify(S.days));
+  await page.click('#setup-back');
+  await expect(page.locator('#setup-start')).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify(S.days))).toBe(days);
+  await page.click('#setup-start');
+  await page.click('[data-m="natural"]');
+  await page.click('#setup-next');
+  await page.fill('#ls', '2026-12-25');
+  await page.check('#ls-mark');
+  await page.click('#ls-unknown');
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await page.evaluate(() => S.mode)).toBe('natural');
+  expect(await page.evaluate(() => S.setup)).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify(S.days))).toBe(days);
+  await expect(page.locator('body')).not.toContainText('Ярина');
+});
+
+test('отказ сохранения не закрывает редактор и не стирает черновик', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishNatural(page, { unknown: true });
+  await page.click('#quick-entry');
+  await page.fill('#nt', 'не записалось');
+  await page.evaluate(() => {
+    const orig = Storage.prototype.setItem;
+    window.__restoreSetItem = () => { Storage.prototype.setItem = orig; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'luna-v1') throw new Error('quota');
+      return orig.call(this, key, value);
+    };
+  });
+  await page.click('.sheet #ok');
+  await expect(page.locator('#nt')).toBeVisible();
+  await expect(page.locator('.toast')).toContainText('Не получилось сохранить');
+  expect(await page.evaluate(() => S.days[today()]?.note || '')).toBe('');
+  expect(await page.evaluate(() => localStorage.getItem('luna-v1') || '')).not.toContain('не записалось');
+  expect(await page.evaluate(() => localStorage.getItem('luna-draft') || '')).toContain('не записалось');
+  await page.evaluate(() => window.__restoreSetItem());
+  await page.click('.sheet #ok');
+  expect(await page.evaluate(() => S.days[today()].note)).toBe('не записалось');
+  expect(await page.evaluate(() => Object.values(S.days).filter(d => d.note === 'не записалось').length)).toBe(1);
+});
+
+test('черновики дня и визита не затирают друг друга', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishNatural(page, { unknown: true });
+  await page.click('#quick-entry');
+  await page.fill('#nt', 'день A');
+  await page.reload();
+  await page.click('[data-tab=care]');
+  await page.click('[data-vadd]');
+  await page.fill('#vn', 'визит B');
+  await page.reload();
+  await page.click('[data-tab=care]');
+  await page.click('[data-vadd]');
+  await expect(page.locator('#vn')).toHaveValue('визит B');
+  await page.keyboard.press('Escape');
+  await page.click('#draft-drop');
+  await page.click('#quick-entry');
+  await expect(page.locator('#nt')).toHaveValue('день A');
+});
+
+test('будущий день хранит заметку и не пишет факты в анализ', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishNatural(page, { unknown: true });
+  await page.evaluate(() => { tab = 'cal'; render(); openDay('2026-12-29'); });
+  await expect(page.locator('#fl')).toHaveCount(0);
+  await expect(page.locator('[data-s="Голова"]')).toHaveCount(0);
+  await page.fill('#nt', 'план на потом');
+  await page.click('.sheet #ok');
+  expect(await page.evaluate(() => S.days['2026-12-29'])).toEqual({ note: 'план на потом' });
+  await page.click('[data-tab=stats]');
+  await expect(page.locator('.analysis-week-event')).toHaveCount(0);
+});
+
+test('ретроспективный приём не получает выдуманное время', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishPill(page, { day: 3, prev: false });
+  await page.evaluate(() => { tab = 'cal'; render(); openDay('2026-12-26'); });
+  await page.click('#pt');
+  await page.click('.sheet #ok');
+  expect(await page.evaluate(() => S.taken['2026-12-26'].at)).toBe(null);
+  await page.click('[data-tab=today]');
+  await page.evaluate(() => markPill('2026-12-25'));
+  expect(await page.evaluate(() => S.taken['2026-12-25'].at)).toBe(null);
+  expect(await page.evaluate(() => lateH('2026-12-26'))).toBe(null);
+});
+
+test('номер таблетки и будущая дата проверяются без потери ввода', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.click('#setup-start');
+  await page.click('[data-m="pill"]');
+  await page.click('#setup-next');
+  await page.fill('#pn', 'Тестовый КОК');
+  await page.selectOption('#ps', '21p7');
+  await page.click('#setup-next');
+  await page.fill('#pt', '21:00');
+  await page.fill('#pd', '2.5');
+  await page.click('#go');
+  await expect(page.locator('.toast')).toContainText('целый номер');
+  expect(await page.evaluate(() => S.setup)).toBe(false);
+  await page.click('#setup-back');
+  await expect(page.locator('#pn')).toHaveValue('Тестовый КОК');
+  await page.click('#setup-next');
+  await expect(page.locator('#pd')).toHaveValue('2.5');
+  await page.goto('/index.html');
+  await page.click('#setup-start');
+  await page.click('[data-m="natural"]');
+  await page.click('#setup-next');
+  await page.fill('#ls', '2026-12-25');
+  await page.locator('#ls').evaluate(el => { el.removeAttribute('max'); el.value = '2026-12-28'; });
+  await page.check('#ls-mark');
+  await page.click('#go');
+  await expect(page.locator('.toast')).toContainText('не позже сегодня');
+  expect(await page.evaluate(() => S.setup)).toBe(false);
+});
+
+test('восстановление копии не подмешивает старый черновик, отказ его сохраняет', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishPill(page, { day: 1, prev: false, name: 'Первый' });
+  await page.click('#quick-entry');
+  await page.fill('#nt', 'старый черновик');
+  await page.reload();
+  const copy = await page.evaluate(() => JSON.stringify(S));
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await page.locator('.set-nested > summary').click();
+  await page.fill('#imt', 'не копия');
+  await page.click('#imtb');
+  await expect(page.locator('.toast')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('luna-draft') || '')).toContain('старый черновик');
+  await page.fill('#imt', copy.replace('Первый', 'Второй'));
+  await page.click('#imtb');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText('Копия загружена');
+  expect(await page.evaluate(() => localStorage.getItem('luna-draft'))).toBe(null);
+  await page.evaluate(() => document.querySelectorAll('.sheet-bg').forEach(el => el.remove()));
+  await page.click('#quick-entry');
+  await expect(page.locator('#nt')).toHaveValue('');
+  expect(await page.evaluate(() => S.pill.name)).toBe('Второй');
+});
+
+test('незавершённое название лекарства остаётся в черновике', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishNatural(page, { unknown: true });
+  await page.click('#quick-entry');
+  await page.locator('[data-disclosure="day-extra"] summary').click();
+  await page.fill('#mdn', 'нурофен');
+  await page.reload();
+  await page.click('#quick-entry');
+  await page.locator('[data-disclosure="day-extra"] summary').click();
+  await expect(page.locator('#mdn')).toHaveValue('нурофен');
+});
+
 test('старый профиль с временем приёма и прошлые отметки сохраняются', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('luna-v1', JSON.stringify({
