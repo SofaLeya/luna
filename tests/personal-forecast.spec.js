@@ -80,7 +80,7 @@ test('skip current hormone-free interval and restore it without changing records
   const before=await page.evaluate(() => nextBleedStart(today()));
   await page.evaluate(() => {P().skip[packInfo(today()).start]=true;save();render()});
   expect(await page.evaluate(() => nextBleedStart(today()))).toBe(await page.evaluate(date=>add(date,21),before));
-  await expect(page.locator('.hero .hs')).toContainText('в этой пачке отменены');
+  await expect(page.locator('.hero .hs')).toContainText('пачка без плацебо');
   await page.evaluate(() => {delete P().skip[packInfo(today()).start];save();render()});
   expect(await page.evaluate(() => nextBleedStart(today()))).toBe(before);
   expect(await page.evaluate(() => JSON.stringify(S.days))).toBe(old);
