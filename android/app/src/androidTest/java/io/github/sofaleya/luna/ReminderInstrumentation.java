@@ -167,13 +167,15 @@ public class ReminderInstrumentation extends Instrumentation {
                 evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}));"+
                     "location.hash='access_token=mock-token&state='+'ab'.repeat(16)+'&expires_in=3600'");
                 waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='old-mock' && location.hash===''");
-                evaluate(web, "document.getElementById('ydok').click()");
+                evaluate(web, "window.fetch=async()=>({ok:false,status:503,json:async()=>({}),text:async()=>''});"+
+                    "document.getElementById('ydok').click()");
                 waitFor(web, "ydGet().tok==='mock-token' && ydOn()===true && S.days[today()].note==='keep'");
             } else if ("oauth-restart".equals(phase)) {
                 waitFor(web, "typeof S==='object' && S.days[today()] && S.days[today()].note==='keep'");
-                evaluate(web, "localStorage.setItem('luna-yd-pending', JSON.stringify({tok:'pending-mock',exp:Date.now()+60000}))");
+                evaluate(web, "ydSet({tok:'mock-token',exp:Date.now()+60000});"+
+                    "localStorage.setItem('luna-yd-pending', JSON.stringify({tok:'pending-mock',exp:Date.now()+60000}))");
                 runOnMainSync(() -> web.reload());
-                waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='mock-token'");
+                waitFor(web, "!!document.getElementById('ydok') && ydGet().tok==='mock-token' && ydPending() && ydPending().tok==='pending-mock'");
             } else if ("deliver".equals(phase)) {
                 evaluate(web,"S.setup=true;S.since=today();P().packs=[today()];S.nfAsked=1;"+
                     "S.days[today()]={note:'keep'};blisterSyncToPillScheme('test');save();render()");
