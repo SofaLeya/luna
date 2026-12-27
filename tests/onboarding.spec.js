@@ -401,3 +401,183 @@ test('старый профиль с временем приёма и прошл
   await page.click('.sheet #ok');
   expect(await page.evaluate(() => S.taken['2026-12-26'])).toBeFalsy();
 });
+
+async function keepAllDrafts(page) {
+  await page.click('#quick-entry');
+  await page.fill('#nt', 'stale note');
+  await page.reload();
+  await page.click('[data-tab=care]');
+  await page.click('[data-vadd]');
+  await page.fill('#vn', 'визит черновик');
+  await page.reload();
+  await page.click('[data-tab=care]');
+  await page.click('[data-plan-add]');
+  await page.fill('#pln', 'даты черновик');
+  await page.reload();
+}
+
+async function expectDraftBag(page, present) {
+  const raw = await page.evaluate(() => localStorage.getItem('luna-draft') || '');
+  if (present) {
+    expect(raw).toContain('stale note');
+    expect(raw).toContain('визит черновик');
+    expect(raw).toContain('даты черновик');
+  } else expect(raw).toBe('');
+}
+
+function otherProfile(copy) {
+  const data = JSON.parse(copy);
+  data.pill = data.pill || {};
+  data.pill.name = 'Другой';
+  data.days = data.days || {};
+  data.days['2026-12-27'] = { note: 'NEW profile', sym: [] };
+  return JSON.stringify(data);
+}
+
+test('черновики снимаются общим восстановлением и остаются при отмене или отказе', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishPill(page, { day: 1, prev: false, name: 'Первый' });
+  await keepAllDrafts(page);
+  const copy = otherProfile(await page.evaluate(() => JSON.stringify(S)));
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await page.locator('.set-nested > summary').click();
+  await page.fill('#imt', copy);
+  await page.click('#imtb');
+  await page.click('#cn');
+  await expectDraftBag(page, true);
+  expect(await page.evaluate(() => S.pill.name)).toBe('Первый');
+
+  await page.evaluate(() => {
+    const orig = Storage.prototype.setItem;
+    window.__restoreSetItem = () => { Storage.prototype.setItem = orig; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'luna-v1' && String(value).includes('Другой')) throw new Error('quota');
+      return orig.call(this, key, value);
+    };
+  });
+  await page.fill('#imt', copy);
+  await page.click('#imtb');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText(/не удалось|оставлены/i);
+  await page.evaluate(() => window.__restoreSetItem());
+  await expectDraftBag(page, true);
+  expect(await page.evaluate(() => S.pill.name)).toBe('Первый');
+
+  const applied = await page.evaluate(raw => storeApplyBackup(JSON.parse(raw)), copy);
+  expect(applied.ok).toBeTruthy();
+  await expectDraftBag(page, false);
+  await page.reload();
+  await page.click('#quick-entry');
+  await expect(page.locator('#nt')).toHaveValue('NEW profile');
+  expect(await page.evaluate(() => S.pill.name)).toBe('Другой');
+  await page.locator('.sheet-close').first().click();
+
+  await keepAllDrafts(page);
+  await page.evaluate(() => { document.querySelectorAll('.sheet-bg').forEach(el => el.remove()); });
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await page.click('#snap-pre');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText('Снимок восстановлен');
+  await expectDraftBag(page, false);
+  await page.reload();
+  await page.click('#quick-entry');
+  await expect(page.locator('#nt')).not.toHaveValue('stale note');
+  expect(await page.evaluate(() => S.pill.name)).toBe('Первый');
+  await page.locator('.sheet-close').first().click();
+
+  await keepAllDrafts(page);
+  const recoveryCopy = otherProfile(await page.evaluate(() => JSON.stringify(S)));
+  await page.evaluate(() => localStorage.setItem('luna-v1', '{broken-synth'));
+  await page.reload();
+  await expect(page.locator('#store-recovery')).toBeVisible();
+  await page.fill('#rq-txt', recoveryCopy);
+  await page.click('#rq-imp');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText('Копия загружена');
+  await expectDraftBag(page, false);
+  await page.reload();
+  await page.click('#quick-entry');
+  await expect(page.locator('#nt')).toHaveValue('NEW profile');
+});
+
+test('сводка и отображения не выдают служебную интенсивность за факт', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__share = null;
+    navigator.share = data => { window.__share = data; return Promise.resolve(); };
+  });
+  await page.goto('/index.html');
+  await finishNatural(page, { last: '2026-12-25', mark: true });
+  expect(await page.evaluate(() => Object.keys(S.autoPeriodDays || {}).sort())).toEqual(['2026-12-25', '2026-12-26', '2026-12-27']);
+  await page.click('[data-tab=stats]');
+  await page.locator('[data-disclosure="stats-extra"] summary').click();
+  await page.click('#exp2');
+  const unknown = await page.evaluate(() => window.__share && window.__share.text);
+  expect(unknown).toContain('25.12-27.12: 3 дн., интенсивность не указана');
+  expect(unknown).not.toContain('максимум');
+
+  await page.evaluate(() => { tab = 'cal'; render(); openDay('2026-12-26'); });
+  await page.click('#fl [data-f="2"]');
+  await page.locator('.sheet-close').first().click();
+  await page.click('#draft-drop');
+  expect(await page.evaluate(() => !!S.autoPeriodDays['2026-12-26'])).toBeTruthy();
+
+  await page.evaluate(() => openDay('2026-12-26'));
+  await page.click('#fl [data-f="2"]');
+  await page.evaluate(() => {
+    const orig = Storage.prototype.setItem;
+    window.__restoreSetItem = () => { Storage.prototype.setItem = orig; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'luna-v1') throw new Error('quota');
+      return orig.call(this, key, value);
+    };
+  });
+  await page.click('.sheet #ok');
+  await expect(page.locator('.toast')).toContainText('Не получилось сохранить');
+  expect(await page.evaluate(() => !!S.autoPeriodDays['2026-12-26'])).toBeTruthy();
+  await page.evaluate(() => window.__restoreSetItem());
+  await page.click('.sheet #ok');
+  expect(await page.evaluate(() => !!S.autoPeriodDays['2026-12-26'])).toBeFalsy();
+  expect(await page.evaluate(() => S.days['2026-12-26'].flow)).toBe(2);
+
+  await page.click('[data-tab=cal]');
+  await page.click('[data-cal-day="2026-12-26"]');
+  await expect(page.locator('.calendar-detail')).toContainText('Кровотечение: слабо');
+  await page.click('[data-cal-day="2026-12-25"]');
+  await expect(page.locator('.calendar-detail')).toContainText('интенсивность не указана');
+
+  await page.click('[data-tab=stats]');
+  const extra = page.locator('[data-disclosure="stats-extra"]');
+  if (!(await extra.evaluate(el => el.open))) await extra.locator('summary').click();
+  await page.click('#exp2');
+  const mixed = await page.evaluate(() => window.__share && window.__share.text);
+  expect(mixed).toContain('25.12-27.12: 3 дн., максимум "слабо"');
+  expect(mixed).not.toContain('максимум "средне"');
+});
+
+test('импорт Мой календарь маркирует только новые дни без интенсивности', async ({ page }) => {
+  await page.goto('/index.html');
+  await finishNatural(page, { unknown: true });
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await page.setInputFiles('#pcf', path.join(__dirname, 'fixtures', 'sample.pc'));
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText('Перенесено');
+  const imported = await page.evaluate(() => ({
+    days: Object.keys(S.days).filter(k => S.days[k].flow).sort(),
+    auto: Object.keys(S.autoPeriodDays || {}).sort(),
+  }));
+  expect(imported.days.length).toBeGreaterThan(0);
+  expect(imported.auto).toEqual(imported.days);
+
+  const keep = imported.days[0];
+  await page.evaluate(k => { S.days[k].flow = 4; delete S.autoPeriodDays[k]; save(); }, keep);
+  await page.evaluate(() => document.querySelectorAll('.sheet-bg').forEach(el => el.remove()));
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await page.setInputFiles('#pcf', path.join(__dirname, 'fixtures', 'sample.pc'));
+  await page.click('#cy');
+  expect(await page.evaluate(k => S.days[k].flow, keep)).toBe(4);
+  expect(await page.evaluate(k => !!(S.autoPeriodDays || {})[k], keep)).toBeFalsy();
+});

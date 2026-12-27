@@ -791,6 +791,9 @@ function bindView(){
 }
 function armed(b,fn,prompt='Точно? Нажми ещё раз'){let arm=false;const txt=b.innerHTML;b.onclick=()=>{if(!arm){arm=true;b.textContent=prompt;setTimeout(()=>{arm=false;b.innerHTML=txt},4000);return}fn()}}
 function padsOf(e){let t=0;for(let x=e.start;x<=e.end;x=add(x,1))t+=(S.days[x]||{}).pads||0;return t}
+function knownFlow(k){return (S.autoPeriodDays||{})[k]?0:((S.days[k]||{}).flow||0)}
+function episodeKnownMax(e){let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,knownFlow(x));return mx}
+function flowFactText(mx){return mx?FLOW[mx]:'интенсивность не указана'}
 function medNames(){const c={};Object.values(S.days).forEach(d=>(d.meds||[]).forEach(m=>c[m.n]=(c[m.n]||0)+1));return Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,8)}
 function symList(){return Array.isArray(S.symList)?S.symList:SYM}
 const DAY_FIELDS=new Set(['flow','sym','note','mood','w','temp','pads','meds','sx']);
@@ -898,7 +901,7 @@ function openDay(k){
   const pi=S.mode==='pill'?packInfo(k):null,cd=shownCycleDay(k);
   const rest=pi&&!pi.active&&P().type==='break';
   const future=k>today();
-  let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged);
+  let taken=future?undefined:(draft&&'taken' in draft?draft.taken:S.taken[k]), pillChanged=!!(draft&&draft.pillChanged), flowPicked=!!(draft&&draft.flowPicked);
   const pill=pi?`<div id="day-pill" class="day-pill"></div>`:'';
   const keptFacts=future&&(previous.flow||previous.sym?.length||previous.mood||previous.w||previous.temp||previous.pads||previous.meds?.length||previous.sx);
   const html=`<h2>Запись · ${fmt(k)} ${parse(k).getFullYear()}</h2>
@@ -933,13 +936,13 @@ function openDay(k){
       if(field('#tp'))dd.temp=temp>0?temp:0;
       if(field('#sx'))dd.sx=field('#sx').checked;
       const pending=field('#mdn')?.value.trim()||'';
-      if(snap()!==baseline||pending)draftWrite({kind:'day',id:k,dd:{flow:dd.flow,sym:[...dd.sym],note:dd.note,mood:dd.mood,pads:dd.pads,meds:[...dd.meds],w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged,pendingMed:pending,pendingTime:field('#mdt')?.value||''});
+      if(snap()!==baseline||pending||flowPicked)draftWrite({kind:'day',id:k,dd:{flow:dd.flow,sym:[...dd.sym],note:dd.note,mood:dd.mood,pads:dd.pads,meds:[...dd.meds],w:dd.w,temp:dd.temp,sx:dd.sx},taken:taken||null,pillChanged,flowPicked,pendingMed:pending,pendingTime:field('#mdt')?.value||''});
     };
     const updatePressed=(button,active)=>{
       button.classList.toggle('on',active);button.setAttribute('aria-pressed',active);
     };
     const select=(selector,active)=>sh.querySelectorAll(selector).forEach(b=>updatePressed(b,active(b)));
-    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;select('[data-f]',x=>x===b);persist()});
+    sh.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{dd.flow=+b.dataset.f;flowPicked=true;select('[data-f]',x=>x===b);persist()});
     sh.querySelectorAll('[data-pd]').forEach(b=>b.onclick=()=>{dd.pads=Math.max(0,Math.min(30,(dd.pads||0)+ +b.dataset.pd));field('#padv').textContent=dd.pads;persist()});
     const medList=field('#medl');
     const drawMeds=()=>{
@@ -1011,7 +1014,7 @@ function openDay(k){
         if(!m3eq(dd[name],previous[name]??defValue))record[name]=dd[name];
       }
       if(Object.keys(record).length){S.days[k]=record;clean(k)}
-      if(dd.flow!==(previous.flow||0)&&S.autoPeriodDays)delete S.autoPeriodDays[k];
+      if(flowPicked&&S.autoPeriodDays)delete S.autoPeriodDays[k];
       if(pillChanged){
         if(k>today()){toast('Будущий приём можно только запланировать');return}
         if(taken)S.taken[k]=taken;
@@ -1034,7 +1037,7 @@ function openDay(k){
     const note=document.querySelector('#nt');
     if(note)dd.note=note.value;
     const pending=document.querySelector('#mdn')?.value.trim();
-    return snap()!==baseline||!!pending;
+    return snap()!==baseline||!!pending||flowPicked;
   },onDiscard:()=>draftClear('day',k),onClose:()=>{
     document.removeEventListener('visibilitychange',onHide);
     window.removeEventListener('pagehide',persist);
@@ -1849,7 +1852,7 @@ async function importPC(file,close){
         for(const p of per){
           const st=p.date_str;if(!/^\d{4}-\d\d-\d\d$/.test(st))continue;
           const len=Math.min(15,Math.max(1,Math.abs(+p.period||4)+1));np++;
-          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow)S.days[k].flow=i<2?3:2}
+          for(let i=0;i<len;i++){const k=add(st,i);if(k>t)break;S.days[k]=S.days[k]||{sym:[],note:''};if(!S.days[k].flow){S.days[k].flow=i<2?3:2;S.autoPeriodDays=S.autoPeriodDays||{};S.autoPeriodDays[k]=st}}
           if(add(st,len-1)<t)S.ended[st]=true;
         }
         for(const n of (notes||[])){
@@ -1880,7 +1883,6 @@ function loadText(txt,close){
     if(!r.ok){toast(r.err);render();return}
     P().packIds=Object.fromEntries((P().packs||[]).map(start=>[start,(P().packIds||{})[start]||newPackId()]));
     if(!save()){render();return}
-    draftClear();
     if(close)close();render();toast('Копия загружена');
   });
 }
@@ -1892,7 +1894,7 @@ function doctorSummary(){
     t+='Препарат: '+P().name+', схема '+P().active+'+'+P().inactive+(P().inactive?(P().type==='placebo'?' плацебо':' перерыв'):'')+', приём в '+P().time+'\n';
     if(exp)t+='Отметок приёма активных таблеток: '+ok+' из '+exp+', без отметки приёма: '+(exp-ok)+', отметок позже плана на 12 ч и более: '+late+'\n';}
   t+='\nКровотечения:\n';
-  eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., максимум "'+FLOW[e.max]+'"'+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
+  eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e),known=episodeKnownMax(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., '+(known?'максимум "'+flowFactText(known)+'"':flowFactText(0))+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
   const md=[];Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
   if(md.length)t+='\nОбезболивающее ('+md.length+' раз): '+md.sort().join('; ')+'\n';
   const vs=(S.visits||[]).filter(v=>v.date>=add(today(),-365)).sort((a,b)=>a.date<b.date?-1:1);

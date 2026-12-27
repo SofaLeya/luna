@@ -437,11 +437,13 @@ test('P1.4: отсутствие bridge читает LS; ошибка clear на
   }, raw);
   await p2.goto('/index.html');
   await expect(p2.locator('.hero')).toBeVisible();
+  await p2.evaluate(() => localStorage.setItem('luna-draft', JSON.stringify({ v: 2, drafts: { 'day:2026-11-10': { kind: 'day', id: '2026-11-10', dd: { note: 'keep-draft' } } } })));
   const wipe = await p2.evaluate(() => storeWipeLocal());
   expect(wipe.ok).toBeFalsy();
   expect(await p2.evaluate(() => S.days['2026-11-10'].note)).toBe('keep');
   expect(await p2.evaluate(() => localStorage.getItem('luna-v1'))).toContain('keep');
   expect(await p2.evaluate(() => localStorage.getItem('mock-native'))).toContain('keep');
+  expect(await p2.evaluate(() => localStorage.getItem('luna-draft') || '')).toContain('keep-draft');
   await p2.close();
 });
 
