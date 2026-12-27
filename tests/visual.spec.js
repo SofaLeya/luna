@@ -118,6 +118,8 @@ test.describe('офлайн', () => {
   test('загружает оформление, календарь и иллюстрации без сети', async ({ page, context }) => {
     await openLuna(page);
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    // The safe worker does not claim an already-open document. A navigation pins it.
+    await page.reload();
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     await context.setOffline(true);
     await page.reload();

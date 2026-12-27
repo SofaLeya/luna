@@ -2,6 +2,9 @@
 const STORE_Q = 'luna-v1-quarantine';
 const STORE_PRE = 'luna-snap-pre';
 const STORE_DAY = 'luna-snap-daily';
+const STORE_UPDATE = 'luna-snap-update';
+const STORE_STARTED_BUILD = 'luna-started-build';
+const STORE_STARTED_EPOCH = 'luna-started-legacy-epoch';
 const STORE_HOLD = 'luna-sync-hold';
 const STORE_GEN = 'luna-sync-gen';
 const STORE_DATE = /^\d{4}-\d\d-\d\d$/;
@@ -53,19 +56,29 @@ function storeDateOk(k) {
 }
 const STORE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function storeRawProfile() {
-  if (typeof pillBridge !== 'undefined' && pillBridge) {
+function storeRawProfile({ boot = false, strict = false } = {}) {
+  // Before app.js is evaluated, the bridge session is already validated by start.js.
+  // Read the same authoritative bytes that ordinary profile loading will use.
+  const readLocal = () => {
     try {
-      const st = pillRequest('load').state;
-      if (st) return { raw: st, src: 'android', bridgeError: false, absent: false };
-      const ls = storeRead(KEY);
-      return { raw: ls, src: ls ? 'local-migrate' : 'empty', bridgeError: false, absent: true };
-    } catch (e) {
-      return { raw: null, src: 'android-error', bridgeError: true, absent: false };
+      const raw = strict ? localStorage.getItem('luna-v1') : storeRead('luna-v1');
+      return { raw, readError:false };
+    } catch { return { raw:null, readError:true }; }
+  };
+  if (boot ? !!window.AndroidApp?.hasPillActions : typeof pillBridge !== 'undefined' && pillBridge) {
+    try {
+      const reply = boot ? JSON.parse(AndroidApp.pillStorage(window.lunaPillSession,'load','{}')) : pillRequest('load');
+      if(!reply || reply.error || (reply.state != null && typeof reply.state !== 'string')) throw Error('Android storage unavailable');
+      const st = reply.state;
+      if (st) return { raw: st, src:'android', bridgeError:false, absent:false, readError:false };
+      const ls = readLocal();
+      return { ...ls, src:ls.raw != null ? 'local-migrate' : 'empty', bridgeError:false, absent:true };
+    } catch {
+      return { raw:null, src:'android-error', bridgeError:true, absent:false, readError:false };
     }
   }
-  const ls = storeRead(KEY);
-  return { raw: ls, src: 'local', bridgeError: false, absent: !ls };
+  const ls = readLocal();
+  return { ...ls, src:'local', bridgeError:false, absent:ls.raw == null };
 }
 
 function storeUnwrap(o) {
@@ -366,7 +379,82 @@ function storeSnapDaily() {
   try { if (prev && JSON.parse(prev).day === day) return true; } catch (e) {}
   return storeWrite(STORE_DAY, JSON.stringify({ day, at: Date.now(), raw: JSON.stringify(S) }));
 }
+function storeUpdateSnapshots(strict = false) {
+  try {
+    const raw = localStorage.getItem(STORE_UPDATE);
+    if(raw == null)return [];
+    const snapshots = JSON.parse(raw);
+    if(!Array.isArray(snapshots) || snapshots.length>3 || snapshots.some(x=>!x || typeof x.raw!=='string' || typeof x.id!=='string' || !/^[0-9a-f]{40}$/.test(x.build) || !Number.isFinite(x.at)))throw Error('bad update backup');
+    return snapshots;
+  }catch{ return strict ? null : []; }
+}
+function storeSnapUpdate(build,got = storeRawProfile({strict:true})) {
+  if(!/^[0-9a-f]{40}$/.test(build)||got.bridgeError||got.readError)return false;
+  // Empty storage is not synthetic data. An actual empty string in storage is
+  // raw data and must be preserved too, even if it cannot be parsed as JSON.
+  if(got.raw == null)return true;
+  const snapshots = storeUpdateSnapshots(true);
+  if(!snapshots)return false; // do not silently overwrite damaged backup metadata
+  if(snapshots.some(x=>x.build===build && x.raw===got.raw))return true;
+  const id=typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const snap={id,build,at:Date.now(),raw:got.raw};
+  return storeWrite(STORE_UPDATE,JSON.stringify([snap,...snapshots].slice(0,3)));
+}
+function storeUpdateBuild(){ return document.querySelector('meta[name="luna-build"]')?.content; }
+async function storeReadLegacyEpoch(){
+  if(storeUpdateBuild()==='development')return {known:true,value:null};
+  try{
+    if(!navigator.serviceWorker||!window.caches)return {known:false};
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg)return {known:false};
+    const name='lunashell:v2:'+encodeURIComponent(reg.scope)+':metadata';
+    if(!await caches.has(name))return {known:!navigator.serviceWorker.controller,value:null};
+    const cache=await caches.open(name);
+    const legacy='d673a87d6f66375d9c0216c4160588f9b0126ca6';
+    const response=await cache.match(new URL('__luna_meta__/legacy-fallback/'+legacy,reg.scope).href);
+    if(!response)return {known:true,value:null};
+    const obj=await response.json();
+    if(!/^[0-9a-f]{32}$/.test(obj.epoch))return {known:false};
+    return {known:true,value:obj.epoch};
+  }catch{return {known:false}}
+}
+function storeUpdateBootCheck(got) {
+  const build=storeUpdateBuild();
+  if(build==='development')return true;
+  got=got||storeRawProfile({boot:true,strict:true});
+  if(!/^[0-9a-f]{40}$/.test(build)||got.bridgeError||got.readError)return false;
+  try {
+    const epoch=window.lunaBootEpoch;
+    const sameEpoch=epoch?.known && localStorage.getItem(STORE_STARTED_EPOCH)===(epoch.value||null);
+    const sameRaw=!window.lunaBootProfileRead || window.lunaBootProfileRaw===got.raw;
+    if(localStorage.getItem(STORE_STARTED_BUILD)===build && sameEpoch && sameRaw)return true;
+    return storeSnapUpdate(build,got);
+  }catch{return false}
+}
+function storeUpdateBootFinish(){
+  const build=storeUpdateBuild();
+  if(build==='development'||! /^[0-9a-f]{40}$/.test(build)||storeBroken())return false;
+  const epoch=window.lunaBootEpoch;
+  // Consume the epoch only after the new screen starts. Any failed write leaves
+  // a mismatch (and therefore another verified snapshot check) next time.
+  if(epoch?.known){
+    if(epoch.value ? !storeWrite(STORE_STARTED_EPOCH,epoch.value) : !storeRemove(STORE_STARTED_EPOCH))return false;
+  }
+  return storeWrite(STORE_STARTED_BUILD,build);
+}
+function storeUpdateRecoveryMarkup(){
+  return '<header><h1><span>☾</span> Луна</h1></header><div class="card" id="store-update-recovery"><h2>Не удалось подготовить копию перед обновлением</h2><p class="mut">Записи не перезаписаны. Проверь свободное место и доступ к хранилищу. Луна не будет изменять профиль, пока копия не сохранится.</p><button class="btn main" type="button" id="store-update-retry">Повторить</button></div>';
+}
+function storeUpdateRecoveryPage(){
+  const app=document.getElementById('app');app.innerHTML=storeUpdateRecoveryMarkup();
+  document.querySelector('nav.tabs')?.classList.add('hide');
+  document.getElementById('store-update-retry').onclick=()=>location.reload();
+}
+function storeUpdateSnapshotButtons(){
+  return storeUpdateSnapshots().map(snap=>`<button class="btn small" type="button" data-update-snap="${esc(snap.id)}">Перед обновлением · ${esc(new Date(snap.at).toLocaleString('ru-RU'))}</button>`).join('');
+}
 function storeSnapGet(kind) {
+  if(typeof kind==='string' && kind.startsWith('update:'))return storeUpdateSnapshots().find(x=>x.id===kind.slice(7))||null;
   try { return JSON.parse(storeRead(kind === 'daily' ? STORE_DAY : STORE_PRE) || 'null'); } catch (e) { return null; }
 }
 
@@ -381,7 +469,15 @@ function storeQuarantine(raw, src, err) {
 
 function storeLoadState() {
   STORE_BROKEN = null;
-  const got = storeRawProfile();
+  const got = storeRawProfile({strict:storeUpdateBuild()!=='development'});
+  // Recheck synchronously at the point where app.js reads the profile: the
+  // native service or another tab may have changed it while app.js downloaded.
+  const ready=storeUpdateBootCheck(got);
+  delete window.lunaBootProfileRead;delete window.lunaBootProfileRaw;
+  if(!ready){
+    STORE_BROKEN={raw:got.raw||'',src:got.src,lock:true,update:true,err:'Снимок обновления не сохранён'};
+    return typeof def==='function'?def():{};
+  }
   if (got.bridgeError) {
     return storeQuarantine(storeRead(KEY) || '', got.src, 'Не удалось прочитать хранилище Android. Локальная копия не подменялась и не перезаписывалась.');
   }
@@ -559,6 +655,7 @@ async function storeWipeDisk() {
 
 function storeRecoveryView() {
   const q = STORE_BROKEN || {};
+  if(q.update)return storeUpdateRecoveryMarkup();
   const daily = storeSnapGet('daily'), pre = storeSnapGet('pre');
   return `<header><h1><span>☾</span> Луна</h1></header>
   <div class="card" id="store-recovery">
@@ -568,6 +665,7 @@ function storeRecoveryView() {
       <button class="btn small" id="rq-dl">Скачать исходник</button>
       ${pre ? '<button class="btn small" id="rq-pre">Вернуть снимок перед заменой</button>' : ''}
       ${daily ? '<button class="btn small" id="rq-day">Вернуть ежедневный снимок</button>' : ''}
+      ${storeUpdateSnapshotButtons()}
     </div>
     <label class="f" for="rq-txt">Или вставьте копию JSON</label>
     <textarea id="rq-txt" placeholder="вставьте копию Луны"></textarea>
@@ -576,6 +674,7 @@ function storeRecoveryView() {
   </div>`;
 }
 function storeBindRecovery() {
+  if(STORE_BROKEN?.update){document.getElementById('store-update-retry').onclick=()=>location.reload();return}
   const dl = document.getElementById('rq-dl');
   if (dl) dl.onclick = () => download('luna-quarantine.json', (STORE_BROKEN && STORE_BROKEN.raw) || storeRead(STORE_Q) || '', 'application/json');
   const restoreSnap = kind => {
@@ -591,6 +690,7 @@ function storeBindRecovery() {
   };
   const pre = document.getElementById('rq-pre'); if (pre) pre.onclick = () => restoreSnap('pre');
   const day = document.getElementById('rq-day'); if (day) day.onclick = () => restoreSnap('daily');
+  document.querySelectorAll('[data-update-snap]').forEach(b=>b.onclick=()=>restoreSnap('update:'+b.dataset.updateSnap));
   const imp = document.getElementById('rq-imp');
   if (imp) imp.onclick = () => {
     const chk = storeParseText(document.getElementById('rq-txt').value, { source: 'import' });
