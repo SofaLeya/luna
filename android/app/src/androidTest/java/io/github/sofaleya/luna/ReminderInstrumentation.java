@@ -128,7 +128,7 @@ public class ReminderInstrumentation extends Instrumentation {
                     oauthHost = evaluate(web, "location.host");
                 }
                 String oauth = evaluate(web, "[location.host, typeof LunaNative!=='undefined' && LunaNative.hasPillActions('nope'), typeof LunaNative!=='undefined' && LunaNative.pillStorage('nope','x','load','{}')]");
-                if (oauth == null || oauth.contains("sofaleya") || oauth.contains("true") || !oauth.contains("error"))
+                if (oauth == null || oauth.contains("sofaleya") || !oauth.contains("false") || !oauth.contains("error"))
                     throw new AssertionError("OAuth kept privileged bridge: " + oauth);
                 runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test"));
                 waitFor(web, "location.host==='sofaleya.github.io' && !!window.lunaPillSession && AndroidApp.hasPillActions()");
