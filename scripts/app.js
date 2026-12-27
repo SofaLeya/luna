@@ -1325,7 +1325,7 @@ function ydOauthTake(){const pending=ydRead(YD.okey);ydWrite(YD.okey,null);retur
 function ydPending(){return ydRead(YD.pkey)}
 function ydPendingSet(val){ydWrite(YD.pkey,val)}
 function ydState(){const a=new Uint8Array(16);if(crypto&&crypto.getRandomValues)crypto.getRandomValues(a);else for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('')}
-(function(){
+function ydConsumeCallback(){
   const h=location.hash||'';
   if(h.indexOf('access_token=')<0&&h.indexOf('error=')<0&&h.indexOf('state=')<0)return;
   const q=new URLSearchParams(h.slice(1));
@@ -1342,7 +1342,9 @@ function ydState(){const a=new Uint8Array(16);if(crypto&&crypto.getRandomValues)
     ydPendingSet({tok:q.get('access_token'),exp:Date.now()+(+q.get('expires_in')||31536000)*1000});
     YD.needConfirm=true;
   }else YD.msg='Яндекс не дал доступ'+(q.get('error')==='access_denied'?': вход отменён':'');
-})();
+}
+ydConsumeCallback();
+window.addEventListener('hashchange',()=>{ydConsumeCallback();if(typeof ydMaybeConfirm==='function')ydMaybeConfirm()});
 if(ydPending()?.tok)YD.needConfirm=true;
 function ydLogin(){
   const state=ydState();

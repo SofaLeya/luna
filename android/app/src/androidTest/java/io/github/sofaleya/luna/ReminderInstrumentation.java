@@ -160,10 +160,10 @@ public class ReminderInstrumentation extends Instrumentation {
                 evaluate(web, "S.setup=true;S.since=today();P().packs=[today()];S.days[today()]={note:'keep'};save();"+
                     "ydSet({tok:'old-mock',exp:Date.now()+60000});"+
                     "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
-                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test#access_token=stolen-mock&state=deadbeef"));
+                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-oauth-stolen#access_token=stolen-mock&state=deadbeef"));
                 waitFor(web, "typeof S==='object' && location.hash==='' && ydGet().tok==='old-mock' && S.days[today()].note==='keep'");
                 evaluate(web, "localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'ab'.repeat(16),at:Date.now()}))");
-                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-test#access_token=mock-token&state="+"ab".repeat(16)+"&expires_in=3600"));
+                runOnMainSync(() -> web.loadUrl("https://sofaleya.github.io/luna/?device-oauth-ok#access_token=mock-token&state="+"ab".repeat(16)+"&expires_in=3600"));
                 waitFor(web, "!!document.getElementById('ydok') && ydOn()===false && location.hash===''");
                 evaluate(web, "document.getElementById('ydok').click()");
                 waitFor(web, "ydGet().tok==='mock-token' && ydOn()===true && S.days[today()].note==='keep'");

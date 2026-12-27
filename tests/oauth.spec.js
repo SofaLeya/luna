@@ -92,6 +92,17 @@ test('повторный callback с тем же state не принимаетс
   expect(await ev(page, `ydPending()`)).toBe(null);
 });
 
+test('hashchange без полной перезагрузки тоже требует state и чистит fragment', async ({ page }) => {
+  await setup(page);
+  await ev(page, `ydSet({tok:'old-mock',exp:Date.now()+60000});location.hash='access_token=stolen-mock&state=deadbeef'`);
+  await expect.poll(() => ev(page, 'location.hash')).toBe('');
+  expect(await ev(page, `ydGet().tok`)).toBe('old-mock');
+  await ev(page, `localStorage.setItem('luna-yd-oauth', JSON.stringify({state:'33'.repeat(16),at:Date.now()}));location.hash='access_token=mock-token&state='+'33'.repeat(16)+'&expires_in=3600'`);
+  await expect(page.locator('#ydok')).toBeVisible();
+  expect(await ev(page, 'ydOn()')).toBe(true);
+  expect(await ev(page, `ydGet().tok`)).toBe('old-mock');
+});
+
 test('APK без capability не подменяет native-данные localStorage', async ({ page }) => {
   test.setTimeout(20000);
   await page.addInitScript(() => { window.LunaNative = { hasPillActions() { return false; } }; });
