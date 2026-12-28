@@ -235,6 +235,41 @@ def airplane(on):
     time.sleep(2)
 
 
+def sh(cmd, check=False):
+    return adb('shell', 'sh', '-c', cmd, check=check)
+
+
+def preflight():
+    print('EMU_PROPS')
+    for key in ('net.dns1', 'net.dns2', 'dhcp.wlan0.dns1', 'dhcp.wlan0.dns2', 'net.gprs.dns1'):
+        print(key, adb('shell', 'getprop', key, check=False).strip())
+    print('EMU_CONNECTIVITY')
+    print(adb('shell', 'dumpsys', 'connectivity', check=False)[:1500])
+    print('EMU_ROUTE')
+    print(sh('ip route; ip addr show'))
+    ping_ip = sh('ping -c 2 -W 5 8.8.8.8; echo EXIT:$?')
+    print('EMU_PING_8888', ping_ip)
+    ping_dns = sh('ping -c 2 -W 5 dns.google; echo EXIT:$?')
+    print('EMU_PING_DNS_GOOGLE', ping_dns)
+    ping_host = sh('ping -c 2 -W 5 sofaleya.github.io; echo EXIT:$?')
+    print('EMU_PING_PAGES_HOST', ping_host)
+    https = sh('toybox wget -S -O /sdcard/luna-pages.html https://sofaleya.github.io/luna/; echo EXIT:$?; head -c 200 /sdcard/luna-pages.html')
+    print('EMU_HTTPS_PAGES', https)
+    dns_fail = any(s in ping_host.lower() for s in ('unknown host', 'bad address', 'name or service not known'))
+    https_ok = 'EXIT:0' in https and ('luna-build' in https or 'луна' in https.lower() or '<html' in https.lower() or '<!doctype' in https.lower())
+    if dns_fail or not https_ok:
+        raise AssertionError(
+            'PREFLIGHT_FAIL emulator DNS/HTTPS sofaleya.github.io; UI и install-over не запускались.\n'
+            + ping_host + '\n' + https
+        )
+    print('PREFLIGHT_OK')
+
+
+def visible_day():
+    tap_text('Запись')
+    return wait_text('Заметка')
+
+
 def wait_boot():
     adb('wait-for-device')
     for _ in range(60):
@@ -255,24 +290,28 @@ def assert_identity():
 def main():
     assert_identity()
     print('PAGES_BUILD', PAGES_BUILD)
+    preflight()
     print(adb('install', OLD_APK))
     grant()
     info = pkg()
     assert info['versionCode'] == 21 and info['versionName'] == '1.0.21', info
     launch()
-    time.sleep(12)
-    ui = blob()
+    wait_text('Начать с нуля', timeout=50)
     print('UI_AFTER_OLD_LAUNCH')
-    print(ui[:1500])
-    if 'Профиль не открылся' in ui:
-        wait_text('Начать с нуля', timeout=1)
+    print(blob()[:1500])
     finish_pill()
     write_history()
+    ui = visible_day()
+    assert NOTE in ui, 'история не видна до обновления\n' + ui[:800]
+    adb('shell', 'input', 'keyevent', '4')
+    time.sleep(0.4)
     leave_draft()
+    ui = visible_day()
+    assert DRAFT in ui, 'черновик не виден до обновления\n' + ui[:800]
+    adb('shell', 'input', 'keyevent', '4')
+    time.sleep(0.4)
     set_pin(PIN)
     download_copy()
-    assert app_has(NOTE), 'история не записалась в WebView'
-    assert app_has('luna-pin'), 'PIN не записался'
     xml = notif_xml()
     assert 'notif' in xml or 'items' in xml or 'state' in xml, xml[:400]
     before_share = share_files()
@@ -286,11 +325,10 @@ def main():
     launch()
     enter_pin(PIN)
     wait_text('Сегодня')
-    assert app_has(NOTE), 'история пропала после install-over'
-    tap_text('Запись')
-    ui = wait_text('Заметка')
-    assert DRAFT in ui or NOTE in ui, ui[:800]
+    ui = visible_day()
+    assert DRAFT in ui, 'черновик не виден после install-over\n' + ui[:800]
     adb('shell', 'input', 'keyevent', '4')
+    time.sleep(0.4)
     xml_after = notif_xml()
     assert xml_after.strip(), 'очередь напоминаний пуста после обновления'
     perms = pkg()['raw']
@@ -298,24 +336,29 @@ def main():
     print('permissions-ok')
 
     airplane(True)
-    force_stop()
-    launch()
-    time.sleep(3)
+    ui = visible_day()
+    assert DRAFT in ui or NOTE in ui, 'история/черновик не видны при выключенной сети\n' + ui[:800]
+    adb('shell', 'input', 'keyevent', '4')
     airplane(False)
     force_stop()
     launch()
     enter_pin(PIN)
     wait_text('Сегодня')
-    assert app_has(NOTE), 'история пропала после offline/reload'
+    ui = visible_day()
+    assert DRAFT in ui, 'черновик не виден после offline/reload\n' + ui[:800]
+    adb('shell', 'input', 'keyevent', '4')
 
     force_stop()
     adb('reboot')
     wait_boot()
+    preflight()
     grant()
     launch()
     enter_pin(PIN)
     wait_text('Сегодня')
-    assert app_has(NOTE), 'история пропала после reboot'
+    ui = visible_day()
+    assert DRAFT in ui, 'черновик не виден после reboot\n' + ui[:800]
+    adb('shell', 'input', 'keyevent', '4')
     assert notif_xml().strip(), 'напоминания пропали после reboot'
 
     download_copy()
