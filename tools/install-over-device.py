@@ -88,7 +88,14 @@ def wait_text(text, timeout=40):
         if text in last:
             return last
         time.sleep(0.7)
-    raise AssertionError('Не дождались «%s»\n%s' % (text, last[:1200]))
+    root()
+    storage = adb('shell', 'sh', '-c',
+                  'echo WEBVIEW; ls -la /data/data/%s/app_webview 2>/dev/null; '
+                  'echo PREFS; ls -la /data/data/%s/shared_prefs 2>/dev/null; '
+                  'echo KEYS; grep -a -o "luna-[a-z0-9-]*" -R /data/data/%s/app_webview /data/data/%s/shared_prefs 2>/dev/null | sort | uniq' % (
+                      APP, APP, APP, APP),
+                  check=False)
+    raise AssertionError('Не дождались «%s»\n%s\n%s' % (text, last[:1200], storage[:2000]))
 
 
 def type_ascii(value):
@@ -245,6 +252,9 @@ def main():
     info = pkg()
     assert info['versionCode'] == 21 and info['versionName'] == '1.0.21', info
     launch()
+    time.sleep(4)
+    print('UI_AFTER_OLD_LAUNCH')
+    print(blob()[:1500])
     finish_pill()
     write_history()
     leave_draft()
