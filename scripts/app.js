@@ -41,6 +41,10 @@ function saveLocal(){
     saveIndSet('err','Профиль в карантине');
     return false;
   }
+  if(typeof storeTabStale==='function'&&storeTabStale()){
+    toast('Эта вкладка устарела после удаления данных. Обновите страницу.');
+    return false;
+  }
   try{
     nativeSchedule();
     const raw=JSON.stringify(S);
@@ -127,6 +131,7 @@ function draftStore(bag){
   }catch(e){}
 }
 function draftWrite(val){
+  if(typeof storeTabStale==='function'&&storeTabStale())return;
   if(!val){draftStore(null);return}
   const bag=draftBag();
   bag[draftSlot(val.kind,val.id)]=val;
@@ -1130,7 +1135,7 @@ function openHelp(which){
   ${S.mode==='pill'?`<p>💊 <b>Расписание пачки</b>: Отрази уже выбранную схему кнопкой "Пропустить плацебо" или "Пропустить перерыв". Это меняет календарь и напоминания, а не назначения или отметки месячных.</p>
   <p>📦 <b>Новая пачка</b> отображается автоматически по календарному расписанию. Если начала раньше или позже - открой этот день в календаре и нажми "С этого дня начала новую пачку".</p>
   <p>⏰ <b>Напоминание.</b> ${APP?'Уведомления о таблетке и месячных включаются в настройках ⚙︎ → "Уведомления".':'В браузере Луна не умеет будить телефон, поэтому поставь обычный будильник на '+P().time+'. В приложении для Android (apk) будут настоящие уведомления.'}</p>`:`<p>⏰ Напоминания о месячных можно включить в настройках, если они доступны.</p>`}
-  <p>🔒 <b>Данные</b> хранятся на устройстве. Подключите Яндекс Диск в настройках, если нужна синхронизация.</p>
+  <p>🔒 <b>Данные</b> по умолчанию хранятся на устройстве. Яндекс Диск подключается по желанию: туда синхронизируется полный профиль.</p>
   <p>Луна не определяет овуляцию и не оценивает защиту от беременности.</p>
   ${S.mode==='pill'?'<button class="btn full" id="tomiss" style="margin-top:8px">Что делать при пропуске</button>':''}</div>`;
   sheet(which==='miss'?miss:gen,(sh,close)=>{const b=sh.querySelector('#tomiss');if(b)b.onclick=()=>{close();openHelp('miss')}});
@@ -1269,16 +1274,19 @@ function openSettings(){
       <div class="row"><button class="btn small" id="ex">Скачать копию</button><button class="btn small" id="exc">Скопировать копию</button><button class="btn small" id="im">Загрузить копию</button><input type="file" id="imf" accept=".json,application/json,text/plain" class="hide"></div>
       <details class="set-nested"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
       <h4>Локальные снимки</h4>
-      <div class="dim sm">Снимки хранятся только на этом устройстве и не зависят от Яндекс Диска.</div>
+      <div class="dim sm">Снимки хранятся только на этом устройстве и не зависят от Яндекс Диска. Стирание истории на устройстве оставляет снимки, полное удаление копий снимает их.</div>
       <div id="snap-list">${snapshotList()}</div>
       <h4>Перенос из «Мой календарь»</h4>
       <div class="dim sm">Там: Настройки → Резервная копия → сохранить на телефон. То, что уже есть в Луне, не сотрётся.</div>
       <div class="row" style="margin-top:6px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>`)}
     ${setCard('security','lock','Безопасность',securityHint(),`<div id="pinbox"></div>
       <button class="btn small danger" id="rs-local" style="margin-top:12px">Стереть историю на устройстве</button>
+      <div class="dim sm" style="margin-top:6px">Дневник очищается, локальный снимок остаётся для восстановления. PIN и локальные копии тоже остаются. Яндекс Диск не удаляется.</div>
+      <button class="btn small danger" id="rs-all" style="margin-top:12px">Удалить всю локальную историю и копии без восстановления</button>
+      <div class="dim sm" style="margin-top:6px">Удаляет дневник, снимки, карантин, черновики, PIN и данные напоминаний на этом устройстве. Восстановить их из приложения будет нельзя.${typeof storeShareWipeHint==='function'?storeShareWipeHint():''}</div>
       <button class="btn small danger" id="rs-disk" style="margin-top:8px">Стереть данные на Яндекс Диске</button>
-      <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот.</div>`)}
-    ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Данные хранятся на устройстве. Медицинских выводов приложение не делает.</p>'}`)}
+      <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот. Скачанные вами файлы и копии в сети Луна не удаляет.</div>`)}
+    ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Дневник по умолчанию хранится на устройстве. Яндекс Диск подключается по желанию и синхронизирует полный профиль. Медицинских выводов приложение не делает.</p>'}`)}
   </div>`;
   sheet(html,(sh,close)=>{
     sh.classList.add('settings-sheet');
@@ -1438,8 +1446,11 @@ function openSettings(){
       confirmChange('Восстановить снимок?',storePreview(chk.data),async()=>{const r=await storeApplyBackup(chk.data);if(!r.ok){toast(r.err);render();return}close();render();toast('Снимок восстановлен')});
     };
     sh.querySelectorAll('[data-snap]').forEach(b=>b.onclick=()=>snapRestore(b.dataset.snap));
-    sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',async()=>{
-      const r=await storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Диск не тронут.');
+    sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Локальные снимки, карантин и PIN останутся — историю можно вернуть из снимка. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',async()=>{
+      const r=await storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Снимки и PIN остались. Диск не тронут.');
+    });
+    sh.querySelector('#rs-all').onclick=()=>confirmChange('Удалить всю локальную историю и копии?','Это необратимо. Будут удалены дневник, локальные снимки, карантин, облачная база, токен Диска, черновики, PIN, данные напоминаний Android и локальные файлы экспорта приложения. Скачанные вами файлы, чужие копии и Яндекс Диск не удаляются. Отменить после подтверждения нельзя.'+(typeof storeShareWipeHint==='function'?storeShareWipeHint():''),async()=>{
+      const r=await storeWipeAllLocal();if(!r.ok){toast(r.err);return}close();render();toast('Локальная история и копии удалены. Диск, скачанные файлы и сетевые копии не тронуты.');
     });
     sh.querySelector('#rs-disk').onclick=()=>confirmChange('Стереть данные на Яндекс Диске?','Будут удалены luna.json и дневные копии в папке приложения. Данные на этом устройстве останутся.',async()=>{
       const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
@@ -1931,7 +1942,7 @@ function bindYdBox(sh){const a=sh.querySelector('#ydin'),b=sh.querySelector('#yd
   if(a)a.onclick=ydLogin;if(b)b.onclick=()=>{
     if(storeHold()){confirmChange('Снять паузу синхронизации?','История на Диске может снова появиться на этом устройстве.',()=>{storeHoldSet(false);ydSync(true)});return}
     ydSync(true);
-  };if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались.')})}
+  };if(c)armed(c,()=>{ydOff();const bx=sh.querySelector('#ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(sh)}toast('Яндекс Диск отключён. Данные на телефоне остались. Файлы на Диске не удаляются.')})}
 function ydBadge(){const b=document.getElementById('ydb');if(b)b.innerHTML=ydIcon();const bx=document.getElementById('ydbox');if(bx){bx.innerHTML=ydBox();bindYdBox(bx.closest('.sheet'))}}
 
 /* ---------- код-пароль: хранится только на этом устройстве (хэш) ---------- */

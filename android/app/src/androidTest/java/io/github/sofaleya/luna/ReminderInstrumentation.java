@@ -169,7 +169,7 @@ public class ReminderInstrumentation extends Instrumentation {
                 waitFor(web, "window.__iframeProbe==='blocked' || window.__iframeProbe==='leaked'");
                 String iframe = evaluate(web, "window.__iframeProbe");
                 String stolen = evaluate(web, "LunaNative.pillStorage('nope', window.lunaPillSession, 'load', '{}')");
-                String share = evaluate(web, "LunaNative.shareText('nope','leak'), LunaNative.shareFile('nope','x','text/plain','YQ==',''), 'denied'");
+                String share = evaluate(web, "LunaNative.shareText('nope','leak'), LunaNative.shareFile('nope','x','text/plain','YQ==',''), LunaNative.clearShareCache('nope'), 'denied'");
                 if (!"\"blocked\"".equals(iframe)) throw new AssertionError("Iframe probe: " + iframe);
                 if (stolen == null || !stolen.contains("error"))
                     throw new AssertionError("Untrusted storage read: " + stolen);
