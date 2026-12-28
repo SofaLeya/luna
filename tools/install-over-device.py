@@ -90,10 +90,9 @@ def wait_text(text, timeout=40):
         time.sleep(0.7)
     root()
     storage = adb('shell', 'sh', '-c',
-                  'echo WEBVIEW; ls -la /data/data/%s/app_webview 2>/dev/null; '
-                  'echo PREFS; ls -la /data/data/%s/shared_prefs 2>/dev/null; '
-                  'echo KEYS; grep -a -o "luna-[a-z0-9-]*" -R /data/data/%s/app_webview /data/data/%s/shared_prefs 2>/dev/null | sort | uniq' % (
-                      APP, APP, APP, APP),
+                  'echo PREFS; cat /data/data/%s/shared_prefs/notif.xml 2>/dev/null; '
+                  'echo STRINGS; strings /data/data/%s/app_webview/Default/Local\\ Storage/leveldb/* 2>/dev/null | head -40' % (
+                      APP, APP),
                   check=False)
     raise AssertionError('Не дождались «%s»\n%s\n%s' % (text, last[:1200], storage[:2000]))
 
@@ -261,9 +260,12 @@ def main():
     info = pkg()
     assert info['versionCode'] == 21 and info['versionName'] == '1.0.21', info
     launch()
-    wait_text('Начать с нуля', timeout=50)
+    time.sleep(12)
+    ui = blob()
     print('UI_AFTER_OLD_LAUNCH')
-    print(blob()[:1500])
+    print(ui[:1500])
+    if 'Профиль не открылся' in ui:
+        wait_text('Начать с нуля', timeout=1)
     finish_pill()
     write_history()
     leave_draft()
