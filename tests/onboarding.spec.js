@@ -505,7 +505,9 @@ test('черновики снимаются общим восстановлен�
 test('сводка и отображения не выдают служебную интенсивность за факт', async ({ page }) => {
   await page.addInitScript(() => {
     window.__share = null;
+    window.__copied = null;
     navigator.share = data => { window.__share = data; return Promise.resolve(); };
+    navigator.clipboard.writeText = async text => { window.__copied = text; };
   });
   await page.goto('/index.html');
   await finishNatural(page, { last: '2026-12-25', mark: true });
@@ -514,7 +516,7 @@ test('сводка и отображения не выдают служебну�
   await page.click('#exp2');
   await expect(page.locator('#rep-preview')).toContainText('интенсивность не указана');
   await page.click('#rep-export');
-  const unknown = await page.evaluate(() => window.__share && window.__share.text);
+  const unknown = await page.evaluate(() => window.__copied);
   expect(unknown).toContain('25.12-27.12: 3 дн., интенсивность не указана');
   expect(unknown).not.toContain('максимум');
 
@@ -551,7 +553,7 @@ test('сводка и отображения не выдают служебну�
   await page.click('[data-tab=stats]');
   await page.click('#exp2');
   await page.click('#rep-export');
-  const mixed = await page.evaluate(() => window.__share && window.__share.text);
+  const mixed = await page.evaluate(() => window.__copied);
   expect(mixed).toContain('25.12-27.12: 3 дн., максимум "слабо"');
   expect(mixed).not.toContain('максимум "средне"');
 });

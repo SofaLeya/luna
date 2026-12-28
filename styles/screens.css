@@ -703,6 +703,7 @@ html { scroll-padding-bottom:calc(var(--nav-height) + 10px); }
 #rep-months { width:100%; min-height:44px; }
 .rep-actions { display:grid; gap:8px; margin-top:10px; }
 .rep-actions .btn { min-height:44px; }
+#rep-copy-err { margin:8px 0 0; }
 
 body:has(.sheet-bg) { overflow:hidden; }
 .sheet { position:relative; max-height:calc(100dvh - max(12px,env(safe-area-inset-top))); overscroll-behavior:contain; overflow-wrap:anywhere; }

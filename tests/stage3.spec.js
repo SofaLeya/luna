@@ -55,7 +55,10 @@ test('анализ: оба режима, пустая история и поис
 test('отчёт: предпросмотр, без личных заметок, отмена ничего не меняет', async ({ page }) => {
   await page.addInitScript(() => {
     window.__share = null;
+    window.__copied = null;
+    window.__downloads = [];
     navigator.share = data => { window.__share = data; return Promise.resolve(); };
+    navigator.clipboard.writeText = async text => { window.__copied = text; };
   });
   await page.goto('/index.html');
   await finishPill(page, { day: 3, prev: true });
@@ -80,10 +83,13 @@ test('отчёт: предпросмотр, без личных заметок, 
   expect(await page.evaluate(() => window.__share)).toBe(null);
 
   await page.click('#exp2');
+  const preview = await page.locator('#rep-preview').textContent();
   await page.click('#rep-export');
-  const text = await page.evaluate(() => window.__share && window.__share.text);
+  const text = await page.evaluate(() => window.__copied);
+  expect(text).toBe(preview);
   expect(text).toContain('голова');
   expect(text).not.toContain('секрет врачу не сразу');
+  expect(await page.evaluate(() => window.__share)).toBe(null);
 });
 
 test('синхронизация: пауза, ошибка, снимки и отказ восстановления', async ({ page }) => {
@@ -189,3 +195,200 @@ for (const width of [320, 390]) {
     await shot(page, `analysis-cloudbank-${width}`);
   });
 }
+
+function fakeDisk() {
+  const disk = { file: null, mod: 0, copies: {}, failDelete: false };
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  async function fake(route) {
+    const req = route.request(), u = req.url(), m = req.method();
+    if (/localhost|127\.0\.0\.1/.test(new URL(u).hostname)) return route.continue();
+    if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (u.includes('/upload?')) return route.fulfill({ json: { href: 'https://up.test/x' }, headers: cors });
+    if (u.includes('/download?')) return route.fulfill({ json: { href: 'https://down.test/x' }, headers: cors });
+    if (u.includes('cloud-api') && m === 'DELETE') {
+      if (disk.failDelete) return route.fulfill({ status: 500, json: {}, headers: cors });
+      if (u.includes('luna.json') || decodeURIComponent(u).includes('luna.json')) { disk.file = null; disk.mod = 0; }
+      return route.fulfill({ status: 204, headers: cors });
+    }
+    if (u.includes('cloud-api') && m === 'GET' && (u.includes('luna.json') || decodeURIComponent(u).includes('luna.json')) && !u.includes('/download') && !u.includes('limit=')) {
+      return disk.file == null ? route.fulfill({ status: 404, json: {}, headers: cors }) : route.fulfill({ json: { modified: String(disk.mod) }, headers: cors });
+    }
+    if (u.includes('cloud-api')) return route.fulfill({ status: 201, json: { _embedded: { items: [] } }, headers: cors });
+    if (u.includes('up.test')) { disk.file = req.postData(); disk.mod++; return route.fulfill({ status: 201, headers: cors }); }
+    if (u.includes('down.test')) return route.fulfill({ body: disk.file || '', headers: cors });
+    return route.abort();
+  }
+  return { disk, fake };
+}
+
+test('отчёт: заметки визита, диапазон, снимок предпросмотра и копирование', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__share = null;
+    window.__copied = null;
+    window.__shareMode = 'ok';
+    navigator.share = data => {
+      window.__share = data;
+      if (window.__shareMode === 'abort') return Promise.reject(Object.assign(new Error('cancel'), { name: 'AbortError' }));
+      if (window.__shareMode === 'fail') return Promise.reject(new Error('share failed'));
+      return Promise.resolve();
+    };
+    navigator.clipboard.writeText = async text => {
+      if (window.__copyFail) throw new Error('copy failed');
+      window.__copied = text;
+    };
+  });
+  await page.goto('/index.html');
+  await finishPill(page, { day: 3, prev: true });
+  const from6 = await page.evaluate(() => add(today(), -Math.round(6 * 30.5)));
+  await page.evaluate(from => {
+    S.days['2026-12-26'] = { flow: 2, note: 'личная заметка', mood: '😐 обычное', sym: ['Голова'], meds: [{ n: 'Нурофен' }] };
+    S.days['2026-12-28'] = { note: 'будущая заметка', flow: 3, mood: '😢 грустное', sym: ['Тошнота'] };
+    S.days[from] = { ...(S.days[from] || {}), flow: 2 };
+    S.days[add(from, -1)] = { flow: 3, note: 'до периода' };
+    S.taken[today()] = { at: null };
+    S.visits = [
+      { id: 'v1', date: '2026-12-20', type: 'УЗИ', note: 'секрет визита' },
+      { id: 'v2', date: today(), type: 'Осмотр', note: 'сегодняшний комментарий' },
+      { id: 'v3', date: '2027-01-10', type: 'Будущий визит', note: 'будущий комментарий' },
+      { id: 'v4', date: add(from, -1), type: 'Старый визит', note: 'старый комментарий' },
+    ];
+    save();
+  }, from6);
+  await page.click('[data-tab=stats]');
+  await page.click('#exp2');
+  const preview = page.locator('#rep-preview');
+  await expect(preview).toContainText('УЗИ');
+  await expect(preview).toContainText('Осмотр');
+  await expect(preview).not.toContainText('секрет визита');
+  await expect(preview).not.toContainText('сегодняшний комментарий');
+  await expect(preview).not.toContainText('Будущий визит');
+  await expect(preview).not.toContainText('Старый визит');
+  await expect(preview).not.toContainText('будущая заметка');
+  await expect(preview).not.toContainText('до периода');
+  await expect(preview).not.toContainText('28.12');
+  await expect(preview).toContainText('время не указано');
+  await page.check('[data-rep="notes"]');
+  await expect(preview).toContainText('секрет визита');
+  await expect(preview).toContainText('сегодняшний комментарий');
+  await expect(preview).toContainText('личная заметка');
+  await page.uncheck('[data-rep="notes"]');
+
+  for (const months of ['3', '6', '12']) {
+    await page.selectOption('#rep-months', months);
+    await expect(preview).toContainText(`${months} мес.`);
+    const bounds = await page.evaluate(m => {
+      const to = today();
+      const from = add(to, -Math.round(m * 30.5));
+      return { from, to, text: document.getElementById('rep-preview').textContent };
+    }, +months);
+    expect(bounds.text).toContain(await page.evaluate(k => fmt(k), bounds.from));
+    expect(bounds.text).toContain(await page.evaluate(k => fmt(k), bounds.to));
+    expect(bounds.text.includes('Будущий визит')).toBeFalsy();
+  }
+
+  await page.selectOption('#rep-months', '6');
+  const shown = await preview.textContent();
+  await page.evaluate(() => { S.days['2026-12-24'] = { note: 'новая после открытия', sym: ['Спина'] }; save(); });
+  await page.click('#rep-export');
+  expect(await page.evaluate(() => window.__copied)).toBe(shown);
+  expect(await page.evaluate(() => window.__copied)).not.toContain('спина');
+  expect(await page.evaluate(() => window.__share)).toBe(null);
+
+  await page.click('#exp2');
+  const again = await page.locator('#rep-preview').textContent();
+  await page.click('#rep-share');
+  expect(await page.evaluate(() => window.__share && window.__share.text)).toBe(again);
+  await page.evaluate(() => { window.__share = null; window.__copied = null; window.__shareMode = 'abort'; });
+  await page.click('#rep-share');
+  expect(await page.evaluate(() => window.__copied)).toBe(null);
+  await page.evaluate(() => { window.__shareMode = 'fail'; });
+  await page.click('#rep-share');
+  expect(await page.evaluate(() => window.__copied)).toBe(null);
+  await expect(page.locator('#rep-download')).toBeHidden();
+
+  await page.evaluate(() => { window.__copyFail = true; window.__copied = null; });
+  await page.click('#rep-export');
+  await expect(page.locator('#rep-copy-err')).toBeVisible();
+  await expect(page.locator('#rep-download')).toBeVisible();
+  expect(await page.evaluate(() => window.__copied)).toBe(null);
+  await page.click('#rep-cancel');
+  expect(await page.evaluate(() => window.__copied)).toBe(null);
+});
+
+test('синхронизация: нет копии до сверки, пауза после удаления, чужой last не наследуется', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  await page.route('**/*', fake);
+  await page.goto('/index.html');
+  await finishNatural(page, { last: '2026-12-20', mark: true });
+  await page.evaluate(() => { ydSet({ tok: 't' }); YD.st = ''; });
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await expect(page.locator('#ydbox')).toContainText('ещё не было');
+  await expect(page.locator('#ydbox')).toContainText('не подтверждено');
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).not.toContain('var(--ok)');
+
+  await page.evaluate(() => ydSync(true));
+  await expect.poll(() => page.evaluate(() => YD.st)).toBe('ok');
+  await expect(page.locator('#ydbox')).toContainText('Последняя успешная синхронизация');
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).toContain('var(--ok)');
+  expect(disk.file).toBeTruthy();
+
+  await page.locator('.set-card[data-sec="security"] > summary').click();
+  await page.click('#rs-disk');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText('Диске стёрты');
+  expect(await page.evaluate(() => storeHold())).toBe(true);
+  await expect(page.locator('[data-hint="sync"]')).toContainText('паузе');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await expect(page.locator('#ydbox')).toContainText('пауза');
+  await expect(page.locator('#ydnow')).toHaveText('Снять паузу');
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).not.toContain('var(--ok)');
+  await expect(page.locator('#ydbox')).toContainText('Последняя успешная синхронизация');
+
+  await page.click('#ydnow');
+  await expect(page.getByRole('dialog').last()).toContainText('Снять паузу синхронизации?');
+  await page.click('#cn');
+  expect(await page.evaluate(() => storeHold())).toBe(true);
+  await page.click('#ydnow');
+  await page.click('#cy');
+  await expect.poll(() => page.evaluate(() => storeHold())).toBe(false);
+  await expect.poll(() => page.evaluate(() => YD.st)).toBe('ok');
+  await expect(page.locator('#ydnow')).toHaveText('Синхронизировать сейчас');
+
+  disk.failDelete = true;
+  disk.file = '{"v":1}';
+  disk.mod = 3;
+  await page.locator('.set-card[data-sec="security"] > summary').click();
+  await page.click('#rs-disk');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText(/Пауза|пауза|удален/i);
+  expect(await page.evaluate(() => storeHold())).toBe(true);
+  await expect(page.locator('[data-hint="sync"]')).toContainText('паузе');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await expect(page.locator('#ydnow')).toHaveText('Снять паузу');
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).not.toContain('var(--ok)');
+
+  await page.evaluate(() => {
+    storeHoldSet(false);
+    ydSet({ tok: 'old', last: Date.now(), mod: '9' });
+    YD.st = 'ok';
+    localStorage.setItem('luna-yd-pending', JSON.stringify({ tok: 'new-account', exp: Date.now() + 60000 }));
+    ydAskConfirm();
+  });
+  await page.click('#ydok');
+  expect(await page.evaluate(() => ydGet().tok)).toBe('new-account');
+  expect(await page.evaluate(() => ydGet().last)).toBeFalsy();
+  await page.locator('.sheet-close').first().click();
+  await page.click('#set');
+  await page.locator('.set-card[data-sec="sync"] > summary').click();
+  await expect(page.locator('#ydbox')).toContainText('ещё не было');
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).not.toContain('var(--ok)');
+
+  await page.evaluate(() => { ydSet({ last: Date.now(), mod: undefined }); YD.st = 'ok'; ydBadge(); });
+  expect(await page.locator('#ydbox .yd-status').innerHTML()).not.toContain('var(--ok)');
+  await page.context().setOffline(true);
+  await page.evaluate(() => { storeHoldSet(false); });
+  await page.click('#ydnow');
+  await expect(page.locator('#ydbox')).toContainText('ошибка');
+  await page.context().setOffline(false);
+});

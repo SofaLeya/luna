@@ -1443,6 +1443,8 @@ function openSettings(){
     });
     sh.querySelector('#rs-disk').onclick=()=>confirmChange('Стереть данные на Яндекс Диске?','Будут удалены luna.json и дневные копии в папке приложения. Данные на этом устройстве останутся.',async()=>{
       const r=await storeWipeDisk();toast(r.ok?'Данные на Диске стёрты. На устройстве история осталась.':r.err);
+      ydBadge();
+      const syncHintEl=sh.querySelector('[data-hint="sync"]');if(syncHintEl)syncHintEl.textContent=syncHint();
     });
     refreshHints();
   },{onClose:clearNotifReturn});
@@ -1783,7 +1785,7 @@ function ydAskConfirm(){
     sh.querySelector('#ydok').onclick=()=>{
       const next=ydPending();
       if(!next?.tok){close();return}
-      ydSet({tok:next.tok,exp:next.exp,mod:undefined,sent:undefined});
+      ydSet({tok:next.tok,exp:next.exp,mod:undefined,sent:undefined,last:undefined,daily:undefined});
       ydPendingSet(null);YD.needConfirm=false;close();
       toast('Яндекс Диск подключён');
       ydSync(true);
@@ -1890,7 +1892,8 @@ async function ydSync(loud){
   YD.inflight=run;
   return run;
 }
-function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';const c=YD.st==='err'?'var(--bad)':YD.st==='wait'?'var(--warn)':'var(--ok)';return `<span style="color:${c}">☁︎</span>`}
+function ydCopyReady(){if(!ydOn()||(typeof storeHold==='function'&&storeHold()))return false;const m=ydGet();return !!(m.last&&m.mod)}
+function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';if(YD.st==='err')return '<span style="color:var(--bad)">☁︎</span>';if(YD.st==='wait')return '<span style="color:var(--warn)">☁︎</span>';if(!ydCopyReady())return '<span style="opacity:.45">☁︎</span>';return '<span style="color:var(--ok)">☁︎</span>'}
 function ydWhen(){const l=ydGet().last;if(!l)return 'ещё не было';const d=new Date(l);return (key(d)===today()?'сегодня':fmt(key(d)))+' в '+d.toTimeString().slice(0,5)}
 function snapWhen(snap){
   if(!snap)return '';
@@ -2044,53 +2047,89 @@ function loadText(txt,close){
   });
 }
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
+function reportInRange(k,from,to){return k>=from&&k<=to}
+function clipReportEpisode(e,from,to){
+  const start=e.start<from?from:e.start, end=e.end>to?to:e.end;
+  if(start>end)return null;
+  let n=0,known=0,pads=0,mx=0;
+  for(let x=start;x<=end;x=add(x,1)){
+    if(!((S.days[x]||{}).flow>0))continue;
+    n++;known=Math.max(known,knownFlow(x));
+    const p=(S.days[x]||{}).pads||0;pads+=p;mx=Math.max(mx,p);
+  }
+  return n?{start,end,n,known,pads,mx,kind:e.kind}:null;
+}
 function doctorReportText(opt={}){
   const months=opt.months||6;
-  const from=add(today(),-Math.round(months*30.5));
-  const eps=episodes().filter(e=>e.end>=from);
+  const to=today();
+  const from=add(to,-Math.round(months*30.5));
+  const eps=episodes().map(e=>clipReportEpisode(e,from,to)).filter(Boolean);
   const on=k=>opt[k]!==false;
-  let t='Отчёт для врача за '+months+' мес. ('+fmt(from)+' - '+fmt(today())+')\n';
+  let t='Отчёт для врача за '+months+' мес. ('+fmt(from)+' - '+fmt(to)+')\n';
   t+='Только фактические отметки. Прогноз сюда не входит.\n';
   if(S.mode==='pill'&&on('pills')){
     let exp=0,ok=0,late=0,unknown=0;
-    for(let k=from;k<today();k=add(k,1)){const pi=packInfo(k);if(!pi||!pi.active)continue;const marked=!!S.taken[k];if(S.since&&k<S.since&&!marked)continue;exp++;if(marked){ok++;if(!takenAt(S.taken[k]))unknown++;else if(lateH(k)>=12)late++}}
+    for(let k=from;k<=to;k=add(k,1)){
+      const pi=packInfo(k);if(!pi||!pi.active)continue;
+      const marked=!!S.taken[k];
+      if(S.since&&k<S.since&&!marked)continue;
+      if(k===to&&!marked&&Date.now()<+schedAt(k))continue;
+      exp++;if(marked){ok++;if(!takenAt(S.taken[k]))unknown++;else if(lateH(k)>=12)late++}
+    }
     t+='Препарат: '+P().name+', схема '+P().active+'+'+P().inactive+(P().inactive?(P().type==='placebo'?' плацебо':' перерыв'):'')+', план приёма в '+P().time+'\n';
     if(exp)t+='Отметок приёма активных таблеток: '+ok+' из '+exp+', без отметки: '+(exp-ok)+(unknown?', время не указано: '+unknown:'')+(late?', позже плана на 12 ч и более: '+late:'')+'\n';
   }
   if(on('bleed')){
     t+='\nКровотечения:\n';
     if(!eps.length)t+='не отмечено\n';
-    eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e),known=episodeKnownMax(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., '+(known?'максимум "'+flowFactText(known)+'"':flowFactText(0))+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
+    eps.forEach(e=>{t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., '+(e.known?'максимум "'+flowFactText(e.known)+'"':flowFactText(0))+(e.pads?', средств гигиены: '+e.pads+' (до '+e.mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
   }
   if(on('meds')){
-    const md=[];Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
+    const md=[];Object.entries(S.days).forEach(([k,d])=>{if(reportInRange(k,from,to))(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
     if(md.length)t+='\nОбезболивающее ('+md.length+' раз): '+md.sort().join('; ')+'\n';
   }
   if(on('visits')){
-    const vs=(S.visits||[]).filter(v=>v.date>=from).sort((a,b)=>a.date<b.date?-1:1);
-    if(vs.length)t+='\nВизиты и анализы:\n'+vs.map(v=>'- '+fmtShort(v.date)+'.'+parse(v.date).getFullYear()+' '+v.type+(v.note?': '+v.note:'')).join('\n')+'\n';
+    const vs=(S.visits||[]).filter(v=>reportInRange(v.date,from,to)).sort((a,b)=>a.date<b.date?-1:1);
+    if(vs.length)t+='\nВизиты и анализы:\n'+vs.map(v=>'- '+fmtShort(v.date)+'.'+parse(v.date).getFullYear()+' '+v.type+(opt.notes&&v.note?': '+v.note:'')).join('\n')+'\n';
   }
   if(on('sym')){
-    const cnt={};Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1)});
+    const cnt={};Object.entries(S.days).forEach(([k,d])=>{if(reportInRange(k,from,to))(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1)});
     const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
     if(top.length)t+='\nСимптомы: '+top.map(([s,c])=>s.toLowerCase()+' - '+c).join(', ')+'\n';
-    const moods=Object.entries(S.days).filter(([k,d])=>k>=from&&d.mood).sort();
+    const moods=Object.entries(S.days).filter(([k,d])=>reportInRange(k,from,to)&&d.mood).sort();
     if(moods.length)t+='Настроение: '+moods.map(([k,d])=>fmtShort(k)+' '+d.mood).join('; ')+'\n';
   }
   if(opt.notes){
-    const notes=Object.entries(S.days).filter(([k,d])=>k>=from&&d.note).sort();
+    const notes=Object.entries(S.days).filter(([k,d])=>reportInRange(k,from,to)&&d.note).sort();
     if(notes.length)t+='\nЛичные заметки:\n'+notes.map(([k,d])=>'- '+fmtShort(k)+': '+d.note).join('\n')+'\n';
   }
   return t;
 }
-function exportDoctorReport(t){
-  const done=()=>toast('Отчёт скопирован — вставьте его в сообщение врачу');
-  if(navigator.share){navigator.share({title:'Отчёт для врача',text:t}).catch(e=>{if(e&&e.name!=='AbortError')navigator.clipboard.writeText(t).then(done)});return}
-  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done,()=>download('luna-otchet.txt',t,'text/plain'));
-  else download('luna-otchet.txt',t,'text/plain');
+async function copyDoctorReport(t,sh){
+  const fail=()=>{
+    const err=sh&&sh.querySelector('#rep-copy-err');
+    if(err)err.hidden=false;
+    const dl=sh&&sh.querySelector('#rep-download');
+    if(dl)dl.hidden=false;
+    toast('Не получилось скопировать. Можно скачать файл отчёта.');
+  };
+  try{
+    if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error('clipboard');
+    await navigator.clipboard.writeText(t);
+    toast('Отчёт скопирован — вставьте его в сообщение врачу');
+    return true;
+  }catch(e){fail();return false}
+}
+function shareDoctorReport(t){
+  if(!navigator.share){toast('Поделиться сейчас нельзя. Скопируйте отчёт.');return}
+  navigator.share({title:'Отчёт для врача',text:t}).catch(e=>{
+    if(e&&e.name==='AbortError')return;
+    toast('Не получилось поделиться. Скопируйте отчёт.');
+  });
 }
 function doctorSummary(){
   const state={months:6,bleed:true,sym:true,pills:S.mode==='pill',visits:true,meds:true,notes:false};
+  let shown='';
   const box=()=>doctorReportText(state);
   sheet(`<h2>Отчёт для врача</h2>
     <label class="f" for="rep-months">Период</label>
@@ -2104,17 +2143,23 @@ function doctorSummary(){
       <label class="set-check"><input type="checkbox" data-rep="notes"> Личные заметки</label>
     </div>
     <pre id="rep-preview" class="rep-preview"></pre>
+    <p id="rep-copy-err" class="empty-note" hidden>Не получилось скопировать. Скачайте файл или попробуйте ещё раз.</p>
     <div class="rep-actions"><button class="btn main" id="rep-export">Скопировать отчёт</button>
+    <button class="btn full" id="rep-share">Поделиться</button>
+    <button class="btn full" id="rep-download" hidden>Скачать файл</button>
     <button class="btn full" id="rep-cancel">Отмена</button></div>`,(sh,close)=>{
     const refresh=()=>{
       state.months=+sh.querySelector('#rep-months').value;
       sh.querySelectorAll('[data-rep]').forEach(c=>{state[c.dataset.rep]=c.checked});
-      sh.querySelector('#rep-preview').textContent=box();
+      shown=box();
+      sh.querySelector('#rep-preview').textContent=shown;
     };
     sh.querySelector('#rep-months').onchange=refresh;
     sh.querySelectorAll('[data-rep]').forEach(c=>c.onchange=refresh);
     refresh();
-    sh.querySelector('#rep-export').onclick=()=>{exportDoctorReport(box());close(true)};
+    sh.querySelector('#rep-export').onclick=async()=>{if(await copyDoctorReport(shown,sh))close(true);else sh.querySelector('#rep-download').hidden=false};
+    sh.querySelector('#rep-share').onclick=()=>shareDoctorReport(shown);
+    sh.querySelector('#rep-download').onclick=()=>download('luna-otchet.txt',shown,'text/plain');
     sh.querySelector('#rep-cancel').onclick=()=>close();
   });
 }
