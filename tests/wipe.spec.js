@@ -298,3 +298,166 @@ test('native clear failure не обещает полного удаления',
   expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('keep-native');
   expect(await ev(page, `localStorage.getItem('mock-native')`)).toContain('keep-native');
 });
+
+async function wipeViaUi(page, kind) {
+  await openSecurity(page);
+  await page.click(kind === 'all' ? '#rs-all' : '#rs-local');
+  await page.click('#cy');
+  await expect(page.locator('#setup-start')).toBeVisible();
+}
+
+async function writeDay(page, note) {
+  await page.evaluate(text => {
+    S.days[today()] = { ...(S.days[today()] || {}), note: text, flow: 2, sym: [] };
+    save();
+  }, note);
+}
+
+for (const wipe of ['local', 'all']) {
+  for (const mode of ['pill', 'natural']) {
+    test(`новый мастер ${mode} после wipe ${wipe} пишет день и переживает reload`, async ({ page }) => {
+      await setup(page, mode);
+      await ev(page, `S.days['2026-11-10']={note:'старое'};save()`);
+      const genBefore = await ev(page, `storeGen()`);
+      await wipeViaUi(page, wipe);
+      expect(await ev(page, `storeHold()`)).toBeTruthy();
+      expect(await ev(page, `storeGen()`)).toBeGreaterThan(genBefore);
+      expect(await ev(page, `storeTabGen()`)).toBe(await ev(page, `storeGen()`));
+      expect(await ev(page, `localStorage.getItem('luna-v1')`)).toBeNull();
+      if (mode === 'pill') await finishPill(page, { day: 3, prev: false });
+      else await finishNatural(page, { unknown: true });
+      await expect(page.locator('.hero')).toBeVisible();
+      expect(await ev(page, `S.setup`)).toBeTruthy();
+      expect(await ev(page, `!!localStorage.getItem('luna-v1')`)).toBeTruthy();
+      expect(await ev(page, `storeHold()`)).toBeTruthy();
+      await writeDay(page, 'после-' + wipe);
+      await page.reload();
+      await expect(page.locator('.hero')).toBeVisible();
+      expect(await ev(page, `S.days[today()].note`)).toBe('после-' + wipe);
+      expect(await ev(page, `S.days['2026-11-10']`)).toBeFalsy();
+      expect(await ev(page, `storeHold()`)).toBeTruthy();
+    });
+  }
+}
+
+test('после полного удаления импорт копии сохраняется при hold', async ({ page }) => {
+  await setup(page);
+  await wipeViaUi(page, 'all');
+  const copy = JSON.stringify({
+    v: 1, setup: true, mode: 'natural', since: '2026-11-01',
+    pill: { name: 'КОК', preset: '21p7', active: 21, inactive: 7, type: 'placebo', time: '21:00', packs: [], stock: null, skip: {} },
+    days: { '2026-11-10': { note: 'импорт', flow: 2, sym: [] } }, taken: {}, visits: [], plans: [],
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-setup="restore"]');
+  await (await chooser).setFiles({ name: 'luna.json', mimeType: 'application/json', buffer: Buffer.from(copy) });
+  await page.click('#cy');
+  await expect(page.locator('.hero')).toBeVisible();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('импорт');
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+  expect(JSON.parse(await ev(page, `localStorage.getItem('luna-v1')`)).days['2026-11-10'].note).toBe('импорт');
+});
+
+test('после recoverable wipe снимок восстанавливается при hold', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'снимок'};save()`);
+  await wipeViaUi(page, 'local');
+  const snap = await ev(page, `storeSnapGet('pre')`);
+  expect(snap && snap.raw).toBeTruthy();
+  const restored = await ev(page, `storeApplyBackup(JSON.parse(storeSnapGet('pre').raw))`);
+  expect(restored.ok).toBeTruthy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('снимок');
+  expect(await ev(page, `storeHold()`)).toBeTruthy();
+});
+
+test('устаревшая вкладка с редактором не возвращает историю после нового профиля', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'старое'};save()`);
+  const stale = await page.context().newPage();
+  await stale.goto('/index.html');
+  await expect(stale.locator('.hero')).toBeVisible();
+  await stale.evaluate(() => { tab = 'cal'; render(); openDay('2026-11-10'); });
+  await stale.fill('#nt', 'черновик-старый');
+  await wipeViaUi(page, 'all');
+  await finishPill(page, { day: 2, prev: false });
+  await writeDay(page, 'новый-профиль');
+  const staleState = await stale.evaluate(() => ({
+    stale: typeof storeTabStale === 'function' ? storeTabStale() : true,
+    setup: typeof S === 'object' ? S.setup : false,
+    note: typeof S === 'object' ? S.days?.['2026-11-10']?.note : null,
+    key: localStorage.getItem('luna-v1'),
+    draft: localStorage.getItem('luna-draft'),
+  }));
+  if (!staleState.stale && staleState.setup) {
+    await stale.evaluate(() => { S.days['2026-11-10'] = { note: 'воскресло' }; save(); draftWrite({ kind: 'day', id: '2026-11-10', dd: { note: 'воскресло' } }); });
+  }
+  const saved = JSON.parse(await page.evaluate(() => localStorage.getItem('luna-v1')));
+  expect(saved.days[await page.evaluate(() => today())].note).toBe('новый-профиль');
+  expect(saved.days['2026-11-10']).toBeFalsy();
+  expect(await page.evaluate(() => localStorage.getItem('luna-draft') || '')).not.toContain('воскресло');
+  expect(await page.evaluate(() => localStorage.getItem('luna-draft') || '')).not.toContain('черновик-старый');
+  await stale.close();
+});
+
+test('ошибка чтения PIN не считается успешным удалением', async ({ page }) => {
+  const { disk, fake } = fakeDisk();
+  await page.route('**/*', fake);
+  await setup(page);
+  await seedCopies(page);
+  await ev(page, `YD.cid='x';ydSet({tok:'t'})`);
+  const wiped = await page.evaluate(async () => {
+    const origRemove = localStorage.removeItem.bind(localStorage);
+    const origGet = localStorage.getItem.bind(localStorage);
+    localStorage.removeItem = k => { if (k === 'luna-pin') throw new DOMException('quota', 'QuotaExceededError'); return origRemove(k); };
+    localStorage.getItem = k => { if (k === 'luna-pin') throw new DOMException('denied', 'SecurityError'); return origGet(k); };
+    return storeWipeAllLocal();
+  });
+  expect(wiped.ok).toBeFalsy();
+  expect(wiped.unverified).toContain('PIN');
+  expect(wiped.err).toMatch(/Не удалось проверить:.*PIN.*Можно повторить/);
+  expect(disk.deletes).toBe(0);
+  await page.reload();
+  expect(await ev(page, `localStorage.getItem('luna-pin')`)).toBe('pin-hash');
+  const retry = await ev(page, `storeWipeAllLocal()`);
+  expect(retry.ok).toBeTruthy();
+  expect(await ev(page, `localStorage.getItem('luna-pin')`)).toBeNull();
+  expect(disk.deletes).toBe(0);
+});
+
+test('старая APK без clearShareCache заранее предупреждает и не обещает полное удаление', async ({ page }) => {
+  const raw = JSON.stringify({
+    v: 1, setup: true, mode: 'pill', since: '2026-11-01',
+    pill: { name: 'КОК', preset: '21p7', active: 21, inactive: 7, type: 'placebo', time: '21:00', packs: ['2026-11-01'], stock: null, skip: {} },
+    taken: {}, days: { '2026-11-10': { note: 'old-apk' } }, ended: {}, visits: [], plans: [],
+  });
+  await page.addInitScript(state => {
+    window.addEventListener('load', () => window.postMessage('luna-pill/session', '*'));
+    if (!sessionStorage.getItem('luna-wipe-seeded')) {
+      sessionStorage.setItem('luna-wipe-seeded', '1');
+      localStorage.setItem('luna-v1', state);
+      localStorage.setItem('mock-native', state);
+    }
+    window.AndroidApp = {
+      validPillSession: s => s === 'session', hasPillActions: () => true, setSchedule() {}, notificationsAllowed: () => true, setBars() {},
+      pillStorage(session, op, data) {
+        if (op === 'load') return JSON.stringify({ state: localStorage.getItem('mock-native') });
+        if (op === 'outstanding') return '{"dates":[]}';
+        if (op === 'clear') { localStorage.removeItem('mock-native'); return '{}'; }
+        const req = JSON.parse(data);
+        localStorage.setItem('mock-native', req.state);
+        return '{}';
+      },
+    };
+  }, raw);
+  await page.goto('/index.html');
+  await expect(page.locator('.hero')).toBeVisible();
+  await openSecurity(page);
+  await expect(page.locator('.set-card[data-sec="security"]')).toContainText('полное удаление файлов экспорта недоступно');
+  await page.click('#rs-all');
+  await expect(page.locator('.sheet').last()).toContainText('нужна новая версия Луны или очистка хранилища Android');
+  await page.click('#cy');
+  await expect(page.locator('.toast')).toContainText(/неполное|экспорта/);
+  const wiped = await ev(page, `storeWipeAllLocal()`);
+  expect(wiped.ok).toBeFalsy();
+  expect((wiped.left || []).join(' ')).toMatch(/экспорта/);
+});

@@ -18,8 +18,17 @@ function storeWrite(key, val) {
 function storeRead(key) {
   try { return localStorage.getItem(key); } catch (e) { return null; }
 }
+function storeProbe(key) {
+  try { return { readable: true, value: localStorage.getItem(key) }; }
+  catch (e) { return { readable: false, value: null }; }
+}
 function storeRemove(key) {
   try { localStorage.removeItem(key); return localStorage.getItem(key) == null; } catch (e) { return false; }
+}
+function storeRemoveChecked(key) {
+  try { localStorage.removeItem(key); } catch (e) { return false; }
+  const got = storeProbe(key);
+  return got.readable && got.value == null;
 }
 function storeHold() { return storeRead(STORE_HOLD) === '1'; }
 function storeHoldSet(on) {
@@ -43,8 +52,14 @@ function storeBump() {
   const n = storeGen() + 1;
   storeWrite(STORE_GEN, String(n));
   storeAbortSync();
+  storeAdoptGen();
   return n;
 }
+let STORE_TAB_GEN = null;
+function storeTabGen() { return STORE_TAB_GEN; }
+function storeBindTabGen() { STORE_TAB_GEN = storeGen(); }
+function storeAdoptGen() { STORE_TAB_GEN = storeGen(); }
+function storeTabStale() { return STORE_TAB_GEN != null && storeGen() !== STORE_TAB_GEN; }
 function storeSyncAlive(gen) { return !storeHold() && storeGen() === gen; }
 
 function storeLooksObject(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
@@ -520,6 +535,7 @@ function storeCapturePrev() {
 function storeWritesBlocked() { return !!(STORE_BROKEN && STORE_BROKEN.lock); }
 function storePersistCurrent() {
   if (storeWritesBlocked()) return false;
+  if (storeTabStale()) return false;
   const raw = JSON.stringify(S);
   try {
     if (typeof nativeSchedule === 'function') nativeSchedule();
@@ -602,6 +618,7 @@ async function storeWipeLocal() {
   const prev = storeCapturePrev();
   if (!storeHoldSet(true)) return { ok: false, err: 'Не удалось поставить паузу синхронизации. Стирание отменено.' };
   storeBump();
+  storeAdoptGen();
   if (!storeSnapPre()) {
     storeHoldSet(prev.hold);
     return { ok: false, err: 'Не удалось сохранить снимок. Стирание отменено.' };
@@ -652,64 +669,87 @@ function storeNativeDiary() {
   try { return { state: pillRequest('load').state, error: false }; }
   catch (e) { return { state: null, error: true }; }
 }
-function storeLocalLeft() {
-  const left = [];
+function storeShareCacheClear() {
+  if (typeof pillBridge === 'undefined' || !pillBridge) return { ok: true, skipped: true };
+  if (typeof AndroidApp === 'undefined' || typeof AndroidApp.clearShareCache !== 'function') {
+    return { ok: false, unavailable: true };
+  }
+  try { return { ok: AndroidApp.clearShareCache() === true }; }
+  catch (e) { return { ok: false }; }
+}
+function storeLocalStatus() {
+  const left = [], unverified = [];
   for (const [key, label] of STORE_FULL_WIPE_KEYS) {
-    if (storeRead(key) != null) left.push(label);
+    const got = storeProbe(key);
+    if (!got.readable) unverified.push(label);
+    else if (got.value != null) left.push(label);
   }
   const native = storeNativeDiary();
-  if (native.error) left.push('хранилище Android');
+  if (native.error) unverified.push('хранилище Android');
   else if (native.state) left.push('данные и очередь Android');
-  return left;
+  return { left, unverified };
 }
-function storeWipeMessage(left) {
-  return 'Удаление неполное. Осталось: ' + left.join(', ') + '. Можно повторить.';
+function storeLocalLeft() { return storeLocalStatus().left; }
+function storeWipeMessage(status) {
+  const left = status.left || [], unverified = status.unverified || [];
+  const parts = [];
+  if (unverified.length) parts.push('Не удалось проверить: ' + unverified.join(', '));
+  if (left.length) parts.push('Осталось: ' + left.join(', '));
+  return 'Удаление неполное. ' + parts.join('. ') + '. Можно повторить.';
+}
+function storeShareWipeHint() {
+  if (typeof pillBridge === 'undefined' || !pillBridge) return '';
+  if (typeof AndroidApp !== 'undefined' && typeof AndroidApp.clearShareCache === 'function') return '';
+  return ' На этой версии приложения полное удаление файлов экспорта недоступно: нужна новая версия Луны или очистка хранилища Android.';
 }
 
 async function storeWipeAllLocal() {
   if (typeof storeHaltSync === 'function') await storeHaltSync();
-  if (!storeHoldSet(true)) return { ok: false, left: storeLocalLeft(), err: 'Не удалось поставить паузу синхронизации. Удаление не начато.' };
+  storeAdoptGen();
+  if (!storeHoldSet(true)) return { ok: false, left: storeLocalLeft(), unverified: [], err: 'Не удалось поставить паузу синхронизации. Удаление не начато.' };
   storeBump();
+  storeAdoptGen();
   if (typeof YD !== 'undefined') { YD.st = ''; YD.msg = ''; YD.needConfirm = false; YD.busy = false; }
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
     catch (e) {
-      const left = storeLocalLeft();
-      if (!left.includes('данные и очередь Android')) left.push('данные и очередь Android');
-      return { ok: false, left, err: storeWipeMessage(left) };
+      const status = storeLocalStatus();
+      if (!status.left.includes('данные и очередь Android') && !status.unverified.includes('хранилище Android')) {
+        status.unverified.push('хранилище Android');
+      }
+      return { ok: false, left: status.left, unverified: status.unverified, err: storeWipeMessage(status) };
     }
     try {
-      if (pillRequest('load').state) {
-        const left = storeLocalLeft();
-        if (!left.includes('данные и очередь Android')) left.push('данные и очередь Android');
-        return { ok: false, left, err: storeWipeMessage(left) };
+      const state = pillRequest('load').state;
+      if (state) {
+        const status = storeLocalStatus();
+        if (!status.left.includes('данные и очередь Android')) status.left.push('данные и очередь Android');
+        return { ok: false, left: status.left, unverified: status.unverified, err: storeWipeMessage(status) };
       }
     } catch (e) {
-      const left = storeLocalLeft();
-      if (!left.includes('хранилище Android')) left.push('хранилище Android');
-      return { ok: false, left, err: storeWipeMessage(left) };
+      const status = storeLocalStatus();
+      if (!status.unverified.includes('хранилище Android')) status.unverified.push('хранилище Android');
+      return { ok: false, left: status.left, unverified: status.unverified, err: storeWipeMessage(status) };
     }
   }
-  for (const [key] of STORE_FULL_WIPE_KEYS) storeRemove(key);
-  if (typeof pillBridge !== 'undefined' && pillBridge) {
-    try { AndroidApp.clearShareCache(); } catch (e) {}
-  }
+  for (const [key] of STORE_FULL_WIPE_KEYS) storeRemoveChecked(key);
+  const share = storeShareCacheClear();
   S = typeof def === 'function' ? def() : {};
   STORE_BROKEN = null;
-  const left = storeLocalLeft();
-  if (typeof pillBridge !== 'undefined' && pillBridge) {
-    try {
-      if (typeof AndroidApp.clearShareCache !== 'function' || !AndroidApp.clearShareCache()) left.push('файлы экспорта приложения');
-    } catch (e) { left.push('файлы экспорта приложения'); }
+  const status = storeLocalStatus();
+  if (!share.ok) status.left.push(share.unavailable ? 'файлы экспорта приложения: нужна новая версия или очистка хранилища Android' : 'файлы экспорта приложения');
+  if (status.left.length || status.unverified.length) {
+    return { ok: false, left: status.left, unverified: status.unverified, err: storeWipeMessage(status) };
   }
-  if (left.length) return { ok: false, left, err: storeWipeMessage(left) };
-  return { ok: true, left: [] };
+  return { ok: true, left: [], unverified: [] };
 }
 
 function storeBindTabs() {
   if (typeof window === 'undefined' || window.__lunaStoreTabs) return;
   window.__lunaStoreTabs = 1;
+  storeBindTabGen();
   window.addEventListener('storage', event => {
+    if (event.key === STORE_GEN && storeTabStale()) location.reload();
     if (event.key === 'luna-v1' && event.newValue == null && typeof S !== 'undefined' && S.setup) location.reload();
   });
 }

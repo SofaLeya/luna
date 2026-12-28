@@ -41,8 +41,8 @@ function saveLocal(){
     saveIndSet('err','Профиль в карантине');
     return false;
   }
-  if(typeof storeHold==='function'&&storeHold()&&S.setup&&!localStorage.getItem(KEY)){
-    location.reload();
+  if(typeof storeTabStale==='function'&&storeTabStale()){
+    toast('Эта вкладка устарела после удаления данных. Обновите страницу.');
     return false;
   }
   try{
@@ -131,6 +131,7 @@ function draftStore(bag){
   }catch(e){}
 }
 function draftWrite(val){
+  if(typeof storeTabStale==='function'&&storeTabStale())return;
   if(!val){draftStore(null);return}
   const bag=draftBag();
   bag[draftSlot(val.kind,val.id)]=val;
@@ -1282,7 +1283,7 @@ function openSettings(){
       <button class="btn small danger" id="rs-local" style="margin-top:12px">Стереть историю на устройстве</button>
       <div class="dim sm" style="margin-top:6px">Дневник очищается, локальный снимок остаётся для восстановления. PIN и локальные копии тоже остаются. Яндекс Диск не удаляется.</div>
       <button class="btn small danger" id="rs-all" style="margin-top:12px">Удалить всю локальную историю и копии без восстановления</button>
-      <div class="dim sm" style="margin-top:6px">Удаляет дневник, снимки, карантин, черновики, PIN и данные напоминаний на этом устройстве. Восстановить их из приложения будет нельзя.</div>
+      <div class="dim sm" style="margin-top:6px">Удаляет дневник, снимки, карантин, черновики, PIN и данные напоминаний на этом устройстве. Восстановить их из приложения будет нельзя.${typeof storeShareWipeHint==='function'?storeShareWipeHint():''}</div>
       <button class="btn small danger" id="rs-disk" style="margin-top:8px">Стереть данные на Яндекс Диске</button>
       <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот. Скачанные вами файлы и копии в сети Луна не удаляет.</div>`)}
     ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Дневник по умолчанию хранится на устройстве. Яндекс Диск подключается по желанию и синхронизирует полный профиль. Медицинских выводов приложение не делает.</p>'}`)}
@@ -1448,7 +1449,7 @@ function openSettings(){
     sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Локальные снимки, карантин и PIN останутся — историю можно вернуть из снимка. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',async()=>{
       const r=await storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Снимки и PIN остались. Диск не тронут.');
     });
-    sh.querySelector('#rs-all').onclick=()=>confirmChange('Удалить всю локальную историю и копии?','Это необратимо. Будут удалены дневник, локальные снимки, карантин, облачная база, токен Диска, черновики, PIN, данные напоминаний Android и локальные файлы экспорта приложения. Скачанные вами файлы, чужие копии и Яндекс Диск не удаляются. Отменить после подтверждения нельзя.',async()=>{
+    sh.querySelector('#rs-all').onclick=()=>confirmChange('Удалить всю локальную историю и копии?','Это необратимо. Будут удалены дневник, локальные снимки, карантин, облачная база, токен Диска, черновики, PIN, данные напоминаний Android и локальные файлы экспорта приложения. Скачанные вами файлы, чужие копии и Яндекс Диск не удаляются. Отменить после подтверждения нельзя.'+(typeof storeShareWipeHint==='function'?storeShareWipeHint():''),async()=>{
       const r=await storeWipeAllLocal();if(!r.ok){toast(r.err);return}close();render();toast('Локальная история и копии удалены. Диск, скачанные файлы и сетевые копии не тронуты.');
     });
     sh.querySelector('#rs-disk').onclick=()=>confirmChange('Стереть данные на Яндекс Диске?','Будут удалены luna.json и дневные копии в папке приложения. Данные на этом устройстве останутся.',async()=>{

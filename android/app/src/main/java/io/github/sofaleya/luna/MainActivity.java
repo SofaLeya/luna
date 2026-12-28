@@ -409,16 +409,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean clearShareCache(String cap) {
             if (!allowBridge(cap)) return false;
-            File dir = new File(getCacheDir(), "share");
-            if (!dir.exists()) return true;
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    if (file.isFile() && !file.delete()) return false;
-                }
-            }
-            File[] left = dir.listFiles();
-            return left == null || left.length == 0;
+            return ShareCache.clear(new File(getCacheDir(), "share"));
         }
 
         @JavascriptInterface
