@@ -66,18 +66,13 @@ jobs:
           mkdir -p /tmp/luna-apk
           curl -fsSL -o /tmp/luna-apk/old.apk https://github.com/SofaLeya/luna/releases/download/apk/luna.apk
           gh run download 52296145582 -n luna-apk -D /tmp/luna-apk/candidate
-      - name: DNS и HTTPS на runner, не доказательство сети эмулятора
-        run: |
-          echo "RUNNER_DNS"
-          getent hosts sofaleya.github.io || true
-          getent hosts dns.google || true
-          echo "RUNNER_HTTPS"
-          curl -fsSI --max-time 20 https://sofaleya.github.io/luna/ | head -15
+      - name: CONNECT-туннель на runner, TLS без MITM
+        run: python3 tools/pages-connect-proxy.py --self-test --port 18766
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 8.8.8.8,1.1.1.1
-          script: OLD_APK=/tmp/luna-apk/old.apk NEW_APK=/tmp/luna-apk/candidate/release/app-release.apk OLD_SHA256=3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87 NEW_SHA256=cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c CERT_SHA256=a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5 PAGES_BUILD=cd6dccdf58398b9d99d2853ade8134173f0950bc python3 tools/install-over-device.py
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: OLD_APK=/tmp/luna-apk/old.apk NEW_APK=/tmp/luna-apk/candidate/release/app-release.apk OLD_SHA256=3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87 NEW_SHA256=cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c CERT_SHA256=a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5 PAGES_BUILD=cd6dccdf58398b9d99d2853ade8134173f0950bc PROXY_PORT=18765 python3 tools/install-over-device.py

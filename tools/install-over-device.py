@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -17,6 +19,16 @@ NOTE = 'synth-hist-1021'
 DRAFT = 'synth-draft-1021'
 PIN = '2580'
 PAGES_BUILD = os.environ.get('PAGES_BUILD', '')
+PROXY_PORT = int(os.environ.get('PROXY_PORT', '18765'))
+PAGES_HOST = 'sofaleya.github.io'
+PROXY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pages-connect-proxy.py')
+PROXY_PROC = None
+WEBVIEW_FAIL = (
+    'ERR_NAME_NOT_RESOLVED', 'ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED',
+    'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_TIMED_OUT', 'ERR_ADDRESS_UNREACHABLE',
+    'Webpage not available', 'Веб-страница недоступна', 'net::ERR_',
+)
+PROXY_LOG = '/tmp/luna-connect-proxy.log'
 
 
 def run(args, check=True):
@@ -230,39 +242,153 @@ def download_copy():
     time.sleep(0.4)
 
 
-def airplane(on):
-    adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable' if on else 'disable')
-    time.sleep(2)
-
-
 def sh(cmd, check=False):
     return adb('shell', 'sh', '-c', cmd, check=check)
 
 
+def wait_port(port, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            sock = socket.create_connection(('127.0.0.1', port), 0.3)
+            sock.close()
+            return
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError('CONNECT-прокси не слушает 127.0.0.1:%s' % port)
+
+
+def proxy_connect_probe(host, port, timeout=8):
+    sock = socket.create_connection(('127.0.0.1', PROXY_PORT), timeout)
+    try:
+        sock.sendall(('CONNECT %s:%s HTTP/1.1\r\nHost: %s:%s\r\n\r\n' % (host, port, host, port)).encode())
+        data = sock.recv(1024).decode('iso-8859-1', 'replace')
+        return data.split('\r\n', 1)[0]
+    finally:
+        sock.close()
+
+
+def emu_connect_probe(host='sofaleya.github.io', port=443):
+    script = (
+        "printf 'CONNECT %s:%s HTTP/1.1\\r\\nHost: %s:%s\\r\\n\\r\\n' | "
+        "toybox nc -w 8 127.0.0.1 %d; echo EXIT:$?"
+    ) % (host, port, host, port, PROXY_PORT)
+    return sh(script)
+
+
+def tunnel_start_host():
+    global PROXY_PROC
+    if PROXY_PROC is not None and PROXY_PROC.poll() is None:
+        wait_port(PROXY_PORT)
+        return
+    log = open(PROXY_LOG, 'a')
+    PROXY_PROC = subprocess.Popen(
+        [sys.executable, PROXY_SCRIPT, '--bind', '127.0.0.1', '--port', str(PROXY_PORT)],
+        stdout=log, stderr=subprocess.STDOUT, text=True)
+    wait_port(PROXY_PORT)
+    print('TUNNEL_HOST_UP', PROXY_PORT)
+
+
+def tunnel_attach_device():
+    adb('reverse', 'tcp:%d' % PROXY_PORT, 'tcp:%d' % PROXY_PORT)
+    adb('shell', 'settings', 'put', 'global', 'http_proxy', '127.0.0.1:%d' % PROXY_PORT)
+    print('TUNNEL_REVERSE', adb('reverse', '--list', check=False).strip())
+    print('TUNNEL_HTTP_PROXY', adb('shell', 'settings', 'get', 'global', 'http_proxy', check=False).strip())
+
+
+def tunnel_up():
+    tunnel_start_host()
+    tunnel_attach_device()
+
+
+def tunnel_down():
+    global PROXY_PROC
+    adb('reverse', '--remove', 'tcp:%d' % PROXY_PORT, check=False)
+    if PROXY_PROC is not None and PROXY_PROC.poll() is None:
+        PROXY_PROC.terminate()
+        try:
+            PROXY_PROC.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            PROXY_PROC.kill()
+            PROXY_PROC.wait(timeout=2)
+    PROXY_PROC = None
+    time.sleep(0.4)
+    print('TUNNEL_DOWN reverse=', adb('reverse', '--list', check=False).strip())
+    print('TUNNEL_DOWN proxy=', adb('shell', 'settings', 'get', 'global', 'http_proxy', check=False).strip())
+
+
+def host_https_via_tunnel():
+    out = run([
+        'curl', '-fsS', '--max-time', '25', '--proxy', 'http://127.0.0.1:%d' % PROXY_PORT,
+        'https://sofaleya.github.io/luna/'], check=False)
+    html = out.stdout
+    ok = out.returncode == 0 and ('luna-build' in html or 'Луна' in html)
+    print('HOST_TUNNEL_HTTPS', 'OK' if ok else 'FAIL', 'exit', out.returncode, html[:120].replace('\n', ' '))
+    if not ok:
+        raise AssertionError('PREFLIGHT_FAIL host HTTPS через CONNECT-туннель: ' + out.stderr)
+    denied = proxy_connect_probe('example.com', 443)
+    print('HOST_TUNNEL_DENY_EXAMPLE', denied)
+    if '403' not in denied:
+        raise AssertionError('туннель пропустил чужой хост: ' + denied)
+    allowed = proxy_connect_probe(PAGES_HOST, 443)
+    print('HOST_TUNNEL_CONNECT_PAGES', allowed)
+    if '200' not in allowed:
+        raise AssertionError('CONNECT sofaleya.github.io не установился: ' + allowed)
+
+
+def emu_tunnel_connect_ok():
+    raw = emu_connect_probe()
+    print('EMU_TUNNEL_CONNECT', raw)
+    return '200' in raw and 'Connection Established' in raw
+
+
+def assert_offline():
+    host_dead = False
+    try:
+        socket.create_connection(('127.0.0.1', PROXY_PORT), 0.4).close()
+    except OSError:
+        host_dead = True
+    emu = emu_connect_probe()
+    print('OFFLINE_HOST_PROXY_DOWN', host_dead)
+    print('OFFLINE_EMU_CONNECT', emu)
+    reverse = adb('reverse', '--list', check=False)
+    print('OFFLINE_REVERSE', reverse.strip())
+    if (not host_dead) or ('200' in emu and 'Connection Established' in emu) or ('tcp:%d' % PROXY_PORT in reverse):
+        raise AssertionError('OFFLINE_FAIL туннель ещё доступен, историю не проверяли')
+    print('OFFLINE_OK сеть через туннель отсутствует')
+
+
+def webview_blob_fail(text):
+    return next((m for m in WEBVIEW_FAIL if m.lower() in text.lower()), None)
+
+
+def wait_old_webview_pages():
+    end = time.time() + 55
+    last = ''
+    while time.time() < end:
+        last = blob()
+        fail = webview_blob_fail(last)
+        if fail:
+            raise AssertionError('PREFLIGHT_FAIL WebView 1.0.21 не открыл Pages: %s\n%s' % (fail, last[:1200]))
+        if any(mark in last for mark in ('Начать с нуля', 'Сегодня', 'нет установленного профиля')):
+            print('WEBVIEW_PAGES_OK')
+            print(last[:1500])
+            return last
+        time.sleep(0.7)
+    raise AssertionError('PREFLIGHT_FAIL WebView 1.0.21 не показал Pages\n' + last[:1200])
+
+
 def preflight():
-    print('EMU_PROPS')
-    for key in ('net.dns1', 'net.dns2', 'dhcp.wlan0.dns1', 'dhcp.wlan0.dns2', 'net.gprs.dns1'):
-        print(key, adb('shell', 'getprop', key, check=False).strip())
-    print('EMU_CONNECTIVITY')
-    print(adb('shell', 'dumpsys', 'connectivity', check=False)[:1500])
-    print('EMU_ROUTE')
-    print(sh('ip route; ip addr show'))
-    ping_ip = sh('ping -c 2 -W 5 8.8.8.8; echo EXIT:$?')
-    print('EMU_PING_8888', ping_ip)
-    ping_dns = sh('ping -c 2 -W 5 dns.google; echo EXIT:$?')
-    print('EMU_PING_DNS_GOOGLE', ping_dns)
-    ping_host = sh('ping -c 2 -W 5 sofaleya.github.io; echo EXIT:$?')
-    print('EMU_PING_PAGES_HOST', ping_host)
-    https = sh('toybox wget -S -O /sdcard/luna-pages.html https://sofaleya.github.io/luna/; echo EXIT:$?; head -c 200 /sdcard/luna-pages.html')
-    print('EMU_HTTPS_PAGES', https)
-    dns_fail = any(s in ping_host.lower() for s in ('unknown host', 'bad address', 'name or service not known'))
-    https_ok = 'EXIT:0' in https and ('luna-build' in https or 'луна' in https.lower() or '<html' in https.lower() or '<!doctype' in https.lower())
-    if dns_fail or not https_ok:
+    print('EMU_PROXY_ROUTE')
+    print('http_proxy', adb('shell', 'settings', 'get', 'global', 'http_proxy', check=False).strip())
+    print(adb('reverse', '--list', check=False))
+    host_https_via_tunnel()
+    if not emu_tunnel_connect_ok():
         raise AssertionError(
-            'PREFLIGHT_FAIL emulator DNS/HTTPS sofaleya.github.io; UI и install-over не запускались.\n'
-            + ping_host + '\n' + https
+            'PREFLIGHT_FAIL эмулятор не открыл CONNECT через adb reverse; UI и install-over не запускались.\n'
+            + emu_connect_probe()
         )
-    print('PREFLIGHT_OK')
+    print('PREFLIGHT_TUNNEL_OK')
 
 
 def visible_day():
@@ -290,15 +416,18 @@ def assert_identity():
 def main():
     assert_identity()
     print('PAGES_BUILD', PAGES_BUILD)
+    tunnel_up()
     preflight()
     print(adb('install', OLD_APK))
     grant()
     info = pkg()
     assert info['versionCode'] == 21 and info['versionName'] == '1.0.21', info
     launch()
-    wait_text('Начать с нуля', timeout=50)
+    wait_old_webview_pages()
     print('UI_AFTER_OLD_LAUNCH')
     print(blob()[:1500])
+    if 'Начать с нуля' not in blob():
+        wait_text('Начать с нуля', timeout=50)
     finish_pill()
     write_history()
     ui = visible_day()
@@ -335,11 +464,13 @@ def main():
     assert 'POST_NOTIFICATIONS' in perms
     print('permissions-ok')
 
-    airplane(True)
+    tunnel_down()
+    assert_offline()
     ui = visible_day()
     assert DRAFT in ui or NOTE in ui, 'история/черновик не видны при выключенной сети\n' + ui[:800]
     adb('shell', 'input', 'keyevent', '4')
-    airplane(False)
+    tunnel_up()
+    preflight()
     force_stop()
     launch()
     enter_pin(PIN)
@@ -351,6 +482,7 @@ def main():
     force_stop()
     adb('reboot')
     wait_boot()
+    tunnel_up()
     preflight()
     grant()
     launch()
