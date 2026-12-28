@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
             + "validPillSession:function(v){return N.validPillSession(C,v)},"
             + "pillStorage:function(s,o,d){return N.pillStorage(C,s,o,d)},"
             + "shareFile:function(n,m,b,t){N.shareFile(C,n,m,b,t)},"
+            + "clearShareCache:function(){return N.clearShareCache(C)},"
             + "setSchedule:function(j){N.setSchedule(C,j)},"
             + "versionCode:function(){return N.versionCode(C)},"
             + "askNotifications:function(){return N.askNotifications(C)},"
@@ -403,6 +404,21 @@ public class MainActivity extends Activity {
                 }
             }
             return "{\"error\":true}";
+        }
+
+        @JavascriptInterface
+        public boolean clearShareCache(String cap) {
+            if (!allowBridge(cap)) return false;
+            File dir = new File(getCacheDir(), "share");
+            if (!dir.exists()) return true;
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    if (file.isFile() && !file.delete()) return false;
+                }
+            }
+            File[] left = dir.listFiles();
+            return left == null || left.length == 0;
         }
 
         @JavascriptInterface

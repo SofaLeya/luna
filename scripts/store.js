@@ -633,6 +633,88 @@ async function storeWipeLocal() {
   return { ok: true };
 }
 
+const STORE_FULL_WIPE_KEYS = [
+  [typeof KEY === 'undefined' ? 'luna-v1' : KEY, 'дневник'],
+  [STORE_PRE, 'снимок перед заменой'],
+  [STORE_DAY, 'ежедневный снимок'],
+  [STORE_UPDATE, 'снимки обновления'],
+  [STORE_Q, 'карантин'],
+  ['luna-yd-base', 'облачная база'],
+  ['luna-yd', 'токен и метаданные Диска'],
+  ['luna-yd-oauth', 'ожидающий вход Яндекса'],
+  ['luna-yd-pending', 'неподтверждённый вход Яндекса'],
+  ['luna-draft', 'черновики'],
+  ['luna-pin', 'PIN'],
+];
+
+function storeNativeDiary() {
+  if (typeof pillBridge === 'undefined' || !pillBridge) return { state: null, error: false };
+  try { return { state: pillRequest('load').state, error: false }; }
+  catch (e) { return { state: null, error: true }; }
+}
+function storeLocalLeft() {
+  const left = [];
+  for (const [key, label] of STORE_FULL_WIPE_KEYS) {
+    if (storeRead(key) != null) left.push(label);
+  }
+  const native = storeNativeDiary();
+  if (native.error) left.push('хранилище Android');
+  else if (native.state) left.push('данные и очередь Android');
+  return left;
+}
+function storeWipeMessage(left) {
+  return 'Удаление неполное. Осталось: ' + left.join(', ') + '. Можно повторить.';
+}
+
+async function storeWipeAllLocal() {
+  if (typeof storeHaltSync === 'function') await storeHaltSync();
+  if (!storeHoldSet(true)) return { ok: false, left: storeLocalLeft(), err: 'Не удалось поставить паузу синхронизации. Удаление не начато.' };
+  storeBump();
+  if (typeof YD !== 'undefined') { YD.st = ''; YD.msg = ''; YD.needConfirm = false; YD.busy = false; }
+  if (typeof pillBridge !== 'undefined' && pillBridge) {
+    try { pillRequest('clear'); }
+    catch (e) {
+      const left = storeLocalLeft();
+      if (!left.includes('данные и очередь Android')) left.push('данные и очередь Android');
+      return { ok: false, left, err: storeWipeMessage(left) };
+    }
+    try {
+      if (pillRequest('load').state) {
+        const left = storeLocalLeft();
+        if (!left.includes('данные и очередь Android')) left.push('данные и очередь Android');
+        return { ok: false, left, err: storeWipeMessage(left) };
+      }
+    } catch (e) {
+      const left = storeLocalLeft();
+      if (!left.includes('хранилище Android')) left.push('хранилище Android');
+      return { ok: false, left, err: storeWipeMessage(left) };
+    }
+  }
+  for (const [key] of STORE_FULL_WIPE_KEYS) storeRemove(key);
+  if (typeof pillBridge !== 'undefined' && pillBridge) {
+    try { AndroidApp.clearShareCache(); } catch (e) {}
+  }
+  S = typeof def === 'function' ? def() : {};
+  STORE_BROKEN = null;
+  const left = storeLocalLeft();
+  if (typeof pillBridge !== 'undefined' && pillBridge) {
+    try {
+      if (typeof AndroidApp.clearShareCache !== 'function' || !AndroidApp.clearShareCache()) left.push('файлы экспорта приложения');
+    } catch (e) { left.push('файлы экспорта приложения'); }
+  }
+  if (left.length) return { ok: false, left, err: storeWipeMessage(left) };
+  return { ok: true, left: [] };
+}
+
+function storeBindTabs() {
+  if (typeof window === 'undefined' || window.__lunaStoreTabs) return;
+  window.__lunaStoreTabs = 1;
+  window.addEventListener('storage', event => {
+    if (event.key === 'luna-v1' && event.newValue == null && typeof S !== 'undefined' && S.setup) location.reload();
+  });
+}
+storeBindTabs();
+
 async function storeWipeDisk() {
   if (typeof ydOn !== 'function' || !ydOn()) return { ok: false, err: 'Яндекс Диск не подключён.' };
   const prevHold = storeHold();
