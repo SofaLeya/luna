@@ -1,0 +1,82 @@
+name: Install-over подписанной APK
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Скачать опубликованную 1.0.21 и готовый артефакт
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/luna-apk
+          curl -fsSL -o /tmp/luna-apk/old.apk https://github.com/SofaLeya/luna/releases/download/apk/luna.apk
+          gh run download 52296145582 -n luna-apk -D /tmp/luna-apk/candidate
+          test -f /tmp/luna-apk/candidate/release/app-release.apk
+          sha256sum /tmp/luna-apk/old.apk /tmp/luna-apk/candidate/release/app-release.apk
+      - name: Сверить пакет, версии и сертификат без пересборки
+        run: |
+          python3 - <<'PY'
+          import hashlib, subprocess, os
+          old='/tmp/luna-apk/old.apk'
+          new='/tmp/luna-apk/candidate/release/app-release.apk'
+          def sha(p):
+              h=hashlib.sha256(); h.update(open(p,'rb').read()); return h.hexdigest()
+          assert sha(old)=='3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87', sha(old)
+          assert sha(new)=='cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c', sha(new)
+          sdk=os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+          aapt=os.path.join(sdk,'build-tools','35.0.0','aapt')
+          signer=os.path.join(sdk,'build-tools','35.0.0','apksigner')
+          def meta(p):
+              badging=subprocess.check_output([aapt,'dump','badging',p], text=True)
+              certs=subprocess.check_output([signer,'verify','--print-certs',p], text=True)
+              return badging, certs
+          ob, oc = meta(old); nb, nc = meta(new)
+          assert "name='io.github.sofaleya.luna'" in ob and "versionCode='21'" in ob and "versionName='1.0.21'" in ob
+          assert "name='io.github.sofaleya.luna'" in nb and "versionCode='56'" in nb and "versionName='1.0.56'" in nb
+          assert 'a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5' in oc
+          assert 'a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5' in nc
+          print(ob.splitlines()[0]); print(nb.splitlines()[0])
+          PY
+      - name: Веб-версия Pages отдельно от APK
+        run: |
+          html=$(curl -fsSL https://sofaleya.github.io/luna/)
+          echo "$html" | grep -F 'luna-build" content="cd6dccdf58398b9d99d2853ade8134173f0950bc"'
+          echo "APK 1.0.21 и 1.0.56 обе открывают https://sofaleya.github.io/luna/; проверка веба отделена от install-over оболочки."
+
+  install-over:
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Скачать те же подписанные APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/luna-apk
+          curl -fsSL -o /tmp/luna-apk/old.apk https://github.com/SofaLeya/luna/releases/download/apk/luna.apk
+          gh run download 52296145582 -n luna-apk -D /tmp/luna-apk/candidate
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: |
+            export OLD_APK=/tmp/luna-apk/old.apk
+            export NEW_APK=/tmp/luna-apk/candidate/release/app-release.apk
+            export OLD_SHA256=3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87
+            export NEW_SHA256=cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c
+            export CERT_SHA256=a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5
+            export PAGES_BUILD=cd6dccdf58398b9d99d2853ade8134173f0950bc
+            python3 tools/install-over-device.py
