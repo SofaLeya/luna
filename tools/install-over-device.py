@@ -172,21 +172,30 @@ def set_pin(code):
     time.sleep(0.4)
 
 
+def tap_edit(index=0):
+    edits = [n for n in nodes() if (n.get('class') or '').endswith('EditText')]
+    if len(edits) <= index:
+        raise AssertionError('Нет поля ввода %s\n%s' % (index, blob()[:800]))
+    x, y = bounds_center(edits[index])
+    adb('shell', 'input', 'tap', str(x), str(y))
+    time.sleep(0.3)
+
+
 def finish_pill():
     wait_text('Начать с нуля', timeout=50)
     tap_text('Начать с нуля')
     tap_text('Пью КОК')
     tap_text('Далее')
     wait_text('Какие таблетки?')
-    tap_text('Название по инструкции')
+    tap_edit(0)
     type_ascii('YarinaPlus')
-    tap_text('Выбери схему')
+    tap_text('Схема по инструкции препарата')
     tap_text('21 + 7 плацебо')
     tap_text('Далее')
     wait_text('Во сколько пьёшь?')
-    tap_match(lambda n: (n.get('resource-id') or '').endswith('pt') or (n.get('class') or '').endswith('EditText'), 10, 'time')
-    type_ascii('21:00')
-    tap_match(lambda n: (n.get('resource-id') or '').endswith('pd') or 'по счёту' in blob(), 10, 'day')
+    tap_edit(0)
+    type_ascii('2100')
+    tap_edit(1)
     type_ascii('7')
     tap_text('Предыдущие таблетки этой пачки выпиты')
     tap_text('Начать')
@@ -252,7 +261,7 @@ def main():
     info = pkg()
     assert info['versionCode'] == 21 and info['versionName'] == '1.0.21', info
     launch()
-    time.sleep(4)
+    wait_text('Начать с нуля', timeout=50)
     print('UI_AFTER_OLD_LAUNCH')
     print(blob()[:1500])
     finish_pill()
