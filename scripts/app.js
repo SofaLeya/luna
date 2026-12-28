@@ -456,12 +456,16 @@ function statsView(){
   const cs=cycStats(), current=S.mode==='pill'&&!curPeriod(today())?pillHeroForecast(today()):null,n=S.mode==='natural'?natural():null;
   const next=n?(n.next?{k:n.next}:null):current?{k:current.date}:forecast(1).find(event=>event.t==='p');
   const duration=n=>n+' '+plural(n,'день','дня','дней');
+  const emptyHint=S.mode==='natural'
+    ?(n?.next||n?.stale||n?.pending?'':'Отметьте начало месячных, чтобы появились прогноз и средние.')
+    :(!cs.avgC&&!cs.avgP?'Отметьте кровотечение в перерыве, чтобы появились средние.':'');
   return `<section class="card cycle-summary"><h2>Мой цикл</h2>
     <div class="stat">
       <div><span>Средняя длина цикла</span><b>${cs.avgC?duration(cs.avgC):'Мало данных'}</b></div>
       <div><span>Средняя длительность месячных</span><b>${cs.avgP?duration(cs.avgP):'Мало данных'}</b></div>
     </div>
-    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong>${(n?.stale||n?.pending)?`<small>${naturalNotice(n)}</small>`:n?.next?`<small>${naturalBasis(n)}</small>`:''}</div>
+    <div class="forecast-summary"><span>Ближайший прогноз</span><strong>${next?`Месячные около ${fmt(next.k)}`:'Пока нет прогноза'}</strong>${(n?.stale||n?.pending)?`<small>${naturalNotice(n)}</small>`:n?.next?`<small>${naturalBasis(n)}</small>`:emptyHint?`<small>${emptyHint}</small>`:''}</div>
+    <button class="btn full" id="exp2">Отчёт для врача</button>
   </section>`+forecastCard()+chronologyCard(cs.rows)+notesCard()+
     disclosure('stats-extra','Дополнительная аналитика',analysisDetails());
 }
@@ -493,16 +497,22 @@ function chronologyCard(records){
       ${analysisWeek(e.start,'period')}
       <div class="analysis-week-caption">${e.kind==='прорывное'?'<span class="tag br">вне перерыва</span>':''}${e.n} ${plural(e.n,'день','дня','дней')}${pads?' · '+pads+' шт.':''}</div></div>`;
   });
-  return disclosure('stats-history','Хронология', items.length?previewList('history',items,3):'<p class="empty-note">Отметьте месячные, чтобы здесь появилась история циклов.</p>',{open:true});
+  const empty=S.mode==='natural'?'Отметьте месячные, чтобы здесь появилась история циклов.':'Отметьте кровотечение, чтобы здесь появилась история.';
+  return disclosure('stats-history','Хронология', items.length?previewList('history',items,3):`<p class="empty-note">${empty}</p>`);
+}
+function diaryLabel(d){
+  if(d.note)return d.note;
+  return [...(d.sym||[]),d.mood].filter(Boolean).join(' · ');
 }
 function notesCard(){
-  const notes=Object.entries(S.days).filter(([,d])=>d.note).sort().reverse();
-  const items=notes.map(([k,d],i)=>`<button class="ep nt" data-i="${i}" data-q="${esc((d.note+' '+(d.sym||[]).join(' ')+' '+(d.mood||'')).toLowerCase())}" data-day="${k}"><b>${fmt(k)} ${parse(k).getFullYear()}</b><span>${esc(d.note)}</span></button>`);
-  return disclosure('stats-notes','Заметки',items.length?`<label class="note-search">Поиск по заметкам<input id="nsearch" type="search" value="${esc(notesQuery)}" placeholder="Заметка, симптом или настроение"></label>
-    ${items.length>3?`<button class="btn small" id="more-notes" aria-controls="note-results" aria-expanded="${notesExpanded}">${notesExpanded?'Свернуть список':'Все заметки ('+items.length+')'}</button>`:''}
+  const notes=Object.entries(S.days).filter(([,d])=>d.note||d.mood||(d.sym&&d.sym.length)).sort().reverse();
+  const items=notes.map(([k,d],i)=>`<button class="ep nt" data-i="${i}" data-q="${esc(((d.note||'')+' '+(d.sym||[]).join(' ')+' '+(d.mood||'')).toLowerCase())}" data-day="${k}"><b>${fmt(k)} ${parse(k).getFullYear()}</b><span>${esc(diaryLabel(d))}</span></button>`);
+  const empty=S.mode==='natural'?'Пока нет записей. Добавьте месячные, симптомы или настроение.':'Пока нет записей. Добавьте симптомы, настроение или заметку.';
+  return disclosure('stats-notes','Дневник',items.length?`<label class="note-search">Поиск по дневнику<input id="nsearch" type="search" value="${esc(notesQuery)}" placeholder="Заметка, симптом или настроение"></label>
+    ${items.length>3?`<button class="btn small" id="more-notes" aria-controls="note-results" aria-expanded="${notesExpanded}">${notesExpanded?'Свернуть список':'Все записи ('+items.length+')'}</button>`:''}
     <div class="notes-list" id="note-results">${items.join('')}</div>
-    <p id="nnone" class="empty-note" role="status" hidden>Заметок не найдено.</p>`
-    :'<p class="empty-note">Добавьте заметку в записи дня.</p>',{open:true});
+    <p id="nnone" class="empty-note" role="status" hidden>Записей не найдено.</p>`
+    :`<p class="empty-note">${empty}</p>`);
 }
 let notesQuery='';
 let notesExpanded=false;
@@ -528,8 +538,7 @@ function analysisDetails(){
   const cnt={};Object.values(S.days).forEach(d=>(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1));
   const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,6);
   if(top.length)h+=`<div class="card"><h3>Чаще всего</h3>${top.map(([s,c])=>`<div class="kv"><span class="k">${esc(s)}</span><span class="v">${c} ${plural(c,'раз','раза','раз')}</span></div>`).join('')}</div>`;
-  if(!h)h='<p class="empty-note">Когда появятся записи о самочувствии или приёме таблеток, здесь будут дополнительные показатели.</p>';
-  h+=`<button class="btn full" id="exp2">Сводка для врача за 6 месяцев</button>`;
+  if(!h)h=`<p class="empty-note">${S.mode==='pill'?'Когда появятся записи о самочувствии или приёме таблеток, здесь будут дополнительные показатели.':'Когда появятся симптомы или другие записи дня, здесь будут дополнительные показатели.'}</p>`;
   return h;
 }
 function softAlerts(t){
@@ -645,8 +654,8 @@ function forecastCard(){
     ${analysisWeek(event.k,event.t==='p'?'period':'pill')}
     <div class="analysis-week-caption">${event.t==='p'?`Около ${C().dur} д.`:`Начало новой пачки${event.sk?' без перерыва':''}`}</div></div>`);
   return disclosure('stats-forecast','Вперёд',events.length
-    ?`<p class="empty-note">Расчётные даты ${S.mode==='natural'?naturalBasis(natural()):'по текущим записям и схеме'}.</p>${S.mode==='natural'&&natural().pending?`<p class="empty-note">${naturalNotice()}</p>`:''}`+previewList('forecast',events,3)
-    :`<p class="empty-note">${S.mode==='natural'?naturalNotice():'Пока мало данных для прогноза.'}</p>`,{open:true});
+    ?previewList('forecast',events,3)
+    :`<p class="empty-note">${S.mode==='natural'?naturalNotice():'Пока мало данных для прогноза.'}</p>`);
 }
 function planHits(pl){const d=[];for(let k=pl.from;k<=pl.to;k=add(k,1))if(predBleed(k)||((S.days[k]||{}).flow>1))d.push(k);return d}
 function plansCard(){
@@ -831,7 +840,7 @@ function bindView(){
       $('#nnone').hidden=entries.some(entry=>!entry.hidden);
       if(more){
         more.hidden=!!query;
-        more.textContent=notesExpanded?'Свернуть список':`Все заметки (${entries.length})`;
+        more.textContent=notesExpanded?'Свернуть список':`Все записи (${entries.length})`;
         more.setAttribute('aria-expanded',String(notesExpanded));
       }
     };
@@ -1201,7 +1210,13 @@ function notifHint(){
   return on.join(', ')+(a.exact?'':' · время может сдвинуться');
 }
 function feelHint(){const n=symList().length;return n+' '+plural(n,'симптом','симптома','симптомов')}
-function syncHint(){return ydOn()?(YD.st==='ok'?'Яндекс Диск · '+ydWhen():YD.st==='err'?'ошибка синхронизации':'Яндекс Диск'):'только на устройстве'}
+function syncHint(){
+  if(typeof storeHold==='function'&&storeHold())return 'синхронизация на паузе';
+  if(!ydOn())return 'только на устройстве';
+  if(YD.st==='err')return 'ошибка синхронизации';
+  if(YD.st==='wait')return 'идёт синхронизация';
+  return ydGet().last?'Яндекс Диск · '+ydWhen():'Яндекс Диск · ещё не было успешной синхронизации';
+}
 function securityHint(){return pinHash()?'код включён':'без кода-пароля'}
 function aboutHint(){return APP?('сборка '+(apkCur()||'?')):'PWA · подсказки и версия'}
 function confirmChange(title,text,onYes){
@@ -1255,8 +1270,7 @@ function openSettings(){
       <details class="set-nested"><summary class="dim sm">Вставить копию текстом</summary><textarea id="imt" placeholder="вставь сюда скопированную копию"></textarea><button class="btn small" id="imtb" style="margin-top:6px">Загрузить из текста</button></details>
       <h4>Локальные снимки</h4>
       <div class="dim sm">Снимки хранятся только на этом устройстве и не зависят от Яндекс Диска.</div>
-      <div class="row" style="margin-top:6px"><button class="btn small" id="snap-pre">Снимок перед заменой</button><button class="btn small" id="snap-day">Ежедневный снимок</button></div>
-      <div class="row" style="margin-top:6px">${storeUpdateSnapshotButtons()}</div>
+      <div id="snap-list">${snapshotList()}</div>
       <h4>Перенос из «Мой календарь»</h4>
       <div class="dim sm">Там: Настройки → Резервная копия → сохранить на телефон. То, что уже есть в Луне, не сотрётся.</div>
       <div class="row" style="margin-top:6px"><button class="btn small" id="pcb">📥 Выбрать файл копии</button><input type="file" id="pcf" class="hide"></div>`)}
@@ -1423,9 +1437,7 @@ function openSettings(){
       const chk=storeParseText(snap.raw,{source:'local'});if(!chk.ok){toast(chk.err);return}
       confirmChange('Восстановить снимок?',storePreview(chk.data),async()=>{const r=await storeApplyBackup(chk.data);if(!r.ok){toast(r.err);render();return}close();render();toast('Снимок восстановлен')});
     };
-    sh.querySelector('#snap-pre').onclick=()=>snapRestore('pre');
-    sh.querySelector('#snap-day').onclick=()=>snapRestore('daily');
-    sh.querySelectorAll('[data-update-snap]').forEach(b=>b.onclick=()=>snapRestore('update:'+b.dataset.updateSnap));
+    sh.querySelectorAll('[data-snap]').forEach(b=>b.onclick=()=>snapRestore(b.dataset.snap));
     sh.querySelector('#rs-local').onclick=()=>confirmChange('Стереть историю на устройстве?','Дневник на этом телефоне будет очищен. Яндекс Диск не удаляется. Синхронизация будет на паузе, иначе облако может вернуть историю.',async()=>{
       const r=await storeWipeLocal();if(!r.ok){toast(r.err);return}close();render();toast('История на устройстве стёрта. Диск не тронут.');
     });
@@ -1880,10 +1892,37 @@ async function ydSync(loud){
 }
 function ydIcon(){if(!ydOn())return '<span style="opacity:.45">☁︎</span>';const c=YD.st==='err'?'var(--bad)':YD.st==='wait'?'var(--warn)':'var(--ok)';return `<span style="color:${c}">☁︎</span>`}
 function ydWhen(){const l=ydGet().last;if(!l)return 'ещё не было';const d=new Date(l);return (key(d)===today()?'сегодня':fmt(key(d)))+' в '+d.toTimeString().slice(0,5)}
+function snapWhen(snap){
+  if(!snap)return '';
+  if(snap.at){const d=new Date(snap.at);return (key(d)===today()?'сегодня':fmt(key(d)))+' в '+d.toTimeString().slice(0,5)}
+  return snap.day?fmt(snap.day):'';
+}
+function snapshotList(){
+  const rows=[];
+  const pre=storeSnapGet('pre'), daily=storeSnapGet('daily');
+  rows.push(`<button class="btn small snap-row" type="button" id="snap-pre" data-snap="pre">${pre&&pre.raw?'Перед заменой · '+esc(snapWhen(pre)):'Перед заменой · снимка пока нет'}</button>`);
+  rows.push(`<button class="btn small snap-row" type="button" id="snap-day" data-snap="daily">${daily&&daily.raw?'Ежедневный · '+esc(snapWhen(daily)):'Ежедневный · снимка пока нет'}</button>`);
+  storeUpdateSnapshots().forEach(snap=>rows.push(`<button class="btn small snap-row" type="button" data-snap="update:${esc(snap.id)}" data-update-snap="${esc(snap.id)}">Перед обновлением · ${esc(snapWhen(snap))}</button>`));
+  return rows.join('');
+}
 function ydBox(){
+  const hold=typeof storeHold==='function'&&storeHold();
+  const tech=`<details class="sync-tech"><summary class="dim sm">Технические детали</summary><p class="dim sm">Папка на Диске: Приложения/Луна. Облачная копия подтверждается только после успешной синхронизации.</p></details>`;
   if(!YD.cid)return `<div class="dim sm">Скоро: ждём подключения приложения к Яндексу.</div>`;
-  if(!ydOn())return `<div class="dim sm">Данные будут храниться в твоём Яндекс Диске, в папке "Приложения/Луна". Видишь их только ты, и они будут одинаковые на всех устройствах.</div>${YD.msg?`<div class="sm" style="color:var(--bad);margin-top:6px">${esc(YD.msg)}</div>`:''}<button class="btn small" id="ydin" style="margin-top:8px">Войти через Яндекс</button>`;
-  return `<div class="sm">Яндекс Диск подключён ${ydIcon()}<br><span class="mut">последняя синхронизация: ${ydWhen()}</span>${YD.st==='err'?`<br><span style="color:var(--bad)">${esc(YD.msg)}</span>`:''}</div><div class="row" style="margin-top:8px"><button class="btn small" id="ydnow">Синхронизировать сейчас</button><button class="btn small" id="ydout">Отключить</button></div>`;
+  if(!ydOn())return `<div class="sm">Яндекс Диск не подключён</div><div class="dim sm">Данные остаются на этом устройстве. Облачная копия появится только после входа и успешной синхронизации.</div>${YD.msg?`<div class="sm" style="color:var(--bad);margin-top:6px">${esc(YD.msg)}</div>`:''}<button class="btn small" id="ydin" style="margin-top:8px">Войти через Яндекс</button>${tech}`;
+  const last=ydGet().last;
+  let status='подключён';
+  let next='Можно синхронизировать сейчас.';
+  if(hold){status='пауза';next='Снимите паузу, если нужно снова сверять историю с Диском.';}
+  else if(YD.st==='wait'){status='идёт синхронизация';next='Дождитесь окончания.';}
+  else if(YD.st==='err'){status='ошибка';next='Проверьте связь и синхронизируйте снова.';}
+  else if(!last){status='подключён';next='Успешной синхронизации ещё не было. Наличие облачной копии пока не подтверждено.';}
+  return `<div class="sm yd-status">Яндекс Диск: ${status} ${ydIcon()}</div>
+    <div class="mut sm">Последняя успешная синхронизация: ${last?ydWhen():'ещё не было'}</div>
+    ${YD.st==='err'?`<div class="sm" style="color:var(--bad)">${esc(YD.msg||'нет связи с Яндексом')}</div>`:''}
+    ${hold?`<div class="sm" style="color:var(--warn)">Синхронизация на паузе. Облако само не меняет дневник.</div>`:''}
+    <div class="dim sm">${next}</div>
+    <div class="row" style="margin-top:8px"><button class="btn small" id="ydnow">${hold?'Снять паузу':'Синхронизировать сейчас'}</button><button class="btn small" id="ydout">Отключить</button></div>${tech}`;
 }
 function bindYdBox(sh){const a=sh.querySelector('#ydin'),b=sh.querySelector('#ydnow'),c=sh.querySelector('#ydout');
   if(a)a.onclick=ydLogin;if(b)b.onclick=()=>{
@@ -2005,28 +2044,79 @@ function loadText(txt,close){
   });
 }
 function importData(f,close){if(!f)return;const r=new FileReader();r.onload=()=>loadText(r.result,close);r.readAsText(f)}
+function doctorReportText(opt={}){
+  const months=opt.months||6;
+  const from=add(today(),-Math.round(months*30.5));
+  const eps=episodes().filter(e=>e.end>=from);
+  const on=k=>opt[k]!==false;
+  let t='Отчёт для врача за '+months+' мес. ('+fmt(from)+' - '+fmt(today())+')\n';
+  t+='Только фактические отметки. Прогноз сюда не входит.\n';
+  if(S.mode==='pill'&&on('pills')){
+    let exp=0,ok=0,late=0,unknown=0;
+    for(let k=from;k<today();k=add(k,1)){const pi=packInfo(k);if(!pi||!pi.active)continue;const marked=!!S.taken[k];if(S.since&&k<S.since&&!marked)continue;exp++;if(marked){ok++;if(!takenAt(S.taken[k]))unknown++;else if(lateH(k)>=12)late++}}
+    t+='Препарат: '+P().name+', схема '+P().active+'+'+P().inactive+(P().inactive?(P().type==='placebo'?' плацебо':' перерыв'):'')+', план приёма в '+P().time+'\n';
+    if(exp)t+='Отметок приёма активных таблеток: '+ok+' из '+exp+', без отметки: '+(exp-ok)+(unknown?', время не указано: '+unknown:'')+(late?', позже плана на 12 ч и более: '+late:'')+'\n';
+  }
+  if(on('bleed')){
+    t+='\nКровотечения:\n';
+    if(!eps.length)t+='не отмечено\n';
+    eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e),known=episodeKnownMax(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., '+(known?'максимум "'+flowFactText(known)+'"':flowFactText(0))+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
+  }
+  if(on('meds')){
+    const md=[];Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
+    if(md.length)t+='\nОбезболивающее ('+md.length+' раз): '+md.sort().join('; ')+'\n';
+  }
+  if(on('visits')){
+    const vs=(S.visits||[]).filter(v=>v.date>=from).sort((a,b)=>a.date<b.date?-1:1);
+    if(vs.length)t+='\nВизиты и анализы:\n'+vs.map(v=>'- '+fmtShort(v.date)+'.'+parse(v.date).getFullYear()+' '+v.type+(v.note?': '+v.note:'')).join('\n')+'\n';
+  }
+  if(on('sym')){
+    const cnt={};Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1)});
+    const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+    if(top.length)t+='\nСимптомы: '+top.map(([s,c])=>s.toLowerCase()+' - '+c).join(', ')+'\n';
+    const moods=Object.entries(S.days).filter(([k,d])=>k>=from&&d.mood).sort();
+    if(moods.length)t+='Настроение: '+moods.map(([k,d])=>fmtShort(k)+' '+d.mood).join('; ')+'\n';
+  }
+  if(opt.notes){
+    const notes=Object.entries(S.days).filter(([k,d])=>k>=from&&d.note).sort();
+    if(notes.length)t+='\nЛичные заметки:\n'+notes.map(([k,d])=>'- '+fmtShort(k)+': '+d.note).join('\n')+'\n';
+  }
+  return t;
+}
+function exportDoctorReport(t){
+  const done=()=>toast('Отчёт скопирован — вставьте его в сообщение врачу');
+  if(navigator.share){navigator.share({title:'Отчёт для врача',text:t}).catch(e=>{if(e&&e.name!=='AbortError')navigator.clipboard.writeText(t).then(done)});return}
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done,()=>download('luna-otchet.txt',t,'text/plain'));
+  else download('luna-otchet.txt',t,'text/plain');
+}
 function doctorSummary(){
-  const from=add(today(),-183);const eps=episodes().filter(e=>e.end>=from);
-  let t='Сводка за 6 месяцев ('+fmt(from)+' - '+fmt(today())+')\n';
-  if(S.mode==='pill'){let exp=0,ok=0,late=0;for(let k=from;k<today();k=add(k,1)){if(S.since&&k<S.since)continue;const pi=packInfo(k);if(!pi||!pi.active)continue;exp++;if(S.taken[k]){ok++;if(lateH(k)>=12)late++}}
-    t+='Препарат: '+P().name+', схема '+P().active+'+'+P().inactive+(P().inactive?(P().type==='placebo'?' плацебо':' перерыв'):'')+', приём в '+P().time+'\n';
-    if(exp)t+='Отметок приёма активных таблеток: '+ok+' из '+exp+', без отметки приёма: '+(exp-ok)+', отметок позже плана на 12 ч и более: '+late+'\n';}
-  t+='\nКровотечения:\n';
-  eps.forEach(e=>{let mx=0;for(let x=e.start;x<=e.end;x=add(x,1))mx=Math.max(mx,(S.days[x]||{}).pads||0);const pt=padsOf(e),known=episodeKnownMax(e);t+='- '+fmtShort(e.start)+(e.end!==e.start?'-'+fmtShort(e.end):'')+': '+e.n+' дн., '+(known?'максимум "'+flowFactText(known)+'"':flowFactText(0))+(pt?', средств гигиены: '+pt+' (до '+mx+' в день)':'')+(e.kind?' ('+e.kind+')':'')+'\n'});
-  const md=[];Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.meds||[]).forEach(m=>md.push(fmtShort(k)+' '+m.n))});
-  if(md.length)t+='\nОбезболивающее ('+md.length+' раз): '+md.sort().join('; ')+'\n';
-  const vs=(S.visits||[]).filter(v=>v.date>=add(today(),-365)).sort((a,b)=>a.date<b.date?-1:1);
-  if(vs.length)t+='\nВизиты и анализы за год:\n'+vs.map(v=>'- '+fmtShort(v.date)+'.'+parse(v.date).getFullYear()+' '+v.type+(v.note?': '+v.note:'')).join('\n')+'\n';
-  if(!eps.length)t+='не отмечено\n';
-  const cnt={};Object.entries(S.days).forEach(([k,d])=>{if(k>=from)(d.sym||[]).forEach(s=>cnt[s]=(cnt[s]||0)+1)});
-  const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
-  if(top.length)t+='\nСимптомы: '+top.map(([s,c])=>s.toLowerCase()+' - '+c).join(', ')+'\n';
-  const notes=Object.entries(S.days).filter(([k,d])=>k>=from&&d.note).sort();
-  if(notes.length)t+='\nЗаметки:\n'+notes.map(([k,d])=>'- '+fmtShort(k)+': '+d.note).join('\n')+'\n';
-  const done=()=>toast('Сводка скопирована - вставь в сообщение врачу');
-  if(navigator.share){navigator.share({title:'Сводка для врача',text:t}).catch(e=>{if(e&&e.name!=='AbortError')navigator.clipboard.writeText(t).then(done)});return}
-  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done,()=>download('luna-svodka.txt',t,'text/plain'));
-  else download('luna-svodka.txt',t,'text/plain');
+  const state={months:6,bleed:true,sym:true,pills:S.mode==='pill',visits:true,meds:true,notes:false};
+  const box=()=>doctorReportText(state);
+  sheet(`<h2>Отчёт для врача</h2>
+    <label class="f" for="rep-months">Период</label>
+    <select id="rep-months"><option value="3">3 месяца</option><option value="6" selected>6 месяцев</option><option value="12">12 месяцев</option></select>
+    <div class="rep-secs">
+      <label class="set-check"><input type="checkbox" data-rep="bleed" checked> Кровотечения</label>
+      <label class="set-check"><input type="checkbox" data-rep="sym" checked> Симптомы и настроение</label>
+      ${S.mode==='pill'?'<label class="set-check"><input type="checkbox" data-rep="pills" checked> Приём таблеток</label>':''}
+      <label class="set-check"><input type="checkbox" data-rep="visits" checked> Визиты</label>
+      <label class="set-check"><input type="checkbox" data-rep="meds" checked> Обезболивающее</label>
+      <label class="set-check"><input type="checkbox" data-rep="notes"> Личные заметки</label>
+    </div>
+    <pre id="rep-preview" class="rep-preview"></pre>
+    <div class="rep-actions"><button class="btn main" id="rep-export">Скопировать отчёт</button>
+    <button class="btn full" id="rep-cancel">Отмена</button></div>`,(sh,close)=>{
+    const refresh=()=>{
+      state.months=+sh.querySelector('#rep-months').value;
+      sh.querySelectorAll('[data-rep]').forEach(c=>{state[c.dataset.rep]=c.checked});
+      sh.querySelector('#rep-preview').textContent=box();
+    };
+    sh.querySelector('#rep-months').onchange=refresh;
+    sh.querySelectorAll('[data-rep]').forEach(c=>c.onchange=refresh);
+    refresh();
+    sh.querySelector('#rep-export').onclick=()=>{exportDoctorReport(box());close(true)};
+    sh.querySelector('#rep-cancel').onclick=()=>close();
+  });
 }
 
 /* ---------- мелочи ---------- */

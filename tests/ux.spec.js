@@ -151,6 +151,7 @@ test('секции раскрываются с клавиатуры, поиск 
   await openLuna(page);
   await page.locator(tab('stats')).click();
   const forecast = page.locator(panel('stats-forecast'));
+  if (!(await forecast.evaluate(el => el.open))) await forecast.locator(':scope > summary').click();
   await expect(forecast.locator('.analysis-week-event:visible')).toHaveCount(3);
   await forecast.locator(panel('forecast-more')+' summary').press('Enter');
   expect(await forecast.locator('.analysis-week-event:visible').count()).toBeGreaterThan(3);
@@ -158,9 +159,12 @@ test('секции раскрываются с клавиатуры, поиск 
   await expect(forecast).not.toHaveAttribute('open', '');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('luna-ui-disclosures-v1'))?.['stats-forecast'])).toBe(false);
   const history = page.locator(panel('stats-history'));
+  if (!(await history.evaluate(el => el.open))) await history.locator(':scope > summary').click();
   await expect(history.locator('.analysis-week-event:visible')).toHaveCount(3);
   await history.locator(panel('history-more')+' summary').click();
   await expect(history.locator('.analysis-week-event:visible')).toHaveCount(6);
+  const notes = page.locator(panel('stats-notes'));
+  if (!(await notes.evaluate(el => el.open))) await notes.locator(':scope > summary').click();
   await expect(page.locator('.nt:visible')).toHaveCount(3);
   await page.locator('#more-notes').click();
   await expect(page.locator('.nt:visible')).toHaveCount(7);
@@ -229,6 +233,8 @@ test('возврат к длинному анализу восстанавлив
     ])),
   } });
   await page.locator(tab('stats')).click();
+  const notes = page.locator(panel('stats-notes'));
+  if (!(await notes.evaluate(el => el.open))) await notes.locator(':scope > summary').click();
   await page.locator('#more-notes').click();
   await page.evaluate(() => scrollTo(0, 420));
   const before = await page.evaluate(() => scrollY);
