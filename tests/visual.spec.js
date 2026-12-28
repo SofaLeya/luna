@@ -55,7 +55,12 @@ for (const [label, viewport] of [
 
       await page.getByRole('button', { name: 'Анализ', exact: true }).click();
       // Analysis was redesigned: validate its new visual structure rather than compare to an obsolete screenshot.
-      const analysisWeeks = page.locator('.analysis-week-days');
+      await expect(page.locator('.cycle-summary')).toBeVisible();
+      const forecast = page.locator('[data-disclosure="stats-forecast"]');
+      if (!(await forecast.evaluate(el => el.open))) await forecast.locator(':scope > summary').click();
+      const history = page.locator('[data-disclosure="stats-history"]');
+      if (!(await history.evaluate(el => el.open))) await history.locator(':scope > summary').click();
+      const analysisWeeks = history.locator('.analysis-week-days');
       await expect(analysisWeeks.first()).toBeVisible();
       await expect(analysisWeeks.first().locator('.analysis-week-day')).toHaveCount(7);
       await expect(analysisWeeks.first().locator('.analysis-week-day.is-selected')).toHaveCount(1);

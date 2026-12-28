@@ -240,6 +240,8 @@ test('окно дня: средства, обезболивающее, свой 
   await page.click('.sheet #ok');
   expect(await ev(page, `[S.days['2026-11-18'].pads,S.days['2026-11-18'].meds[0].n,S.days['2026-11-18'].sym[0]]`)).toEqual([2, 'Нурофен', 'Спина']);
   await page.click('[data-tab=stats]');
+  const diary = page.locator('[data-disclosure="stats-notes"]');
+  if (!(await diary.evaluate(el => el.open))) await diary.locator(':scope > summary').click();
   await page.fill('#nsearch', 'спина');
   await expect(page.locator('.ep.nt:not(.hide)')).toHaveCount(1);
 });

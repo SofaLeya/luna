@@ -12,6 +12,7 @@ test('Анализ: неделя с понедельника, выделение
   await page.reload();
   await page.locator('nav [data-tab="stats"]').click();
   const history=page.locator('[data-disclosure="stats-history"]');
+  if(!(await history.evaluate(el=>el.open))) await history.locator(':scope > summary').click();
   await expect(history.locator('.analysis-week-days').first().locator('button')).toHaveCount(7);
   const selected=history.locator('.analysis-week-day.is-selected').first();
   await expect(selected).toHaveCount(1);
@@ -35,6 +36,8 @@ test('Анализ: недельные полоски не создают гор
     });
     await page.reload();
     await page.locator('nav [data-tab="stats"]').click();
+    const history=page.locator('[data-disclosure="stats-history"]');
+    if(!(await history.evaluate(el=>el.open))) await history.locator(':scope > summary').click();
     await expect(page.locator('[data-disclosure="stats-history"] .analysis-week-days').first()).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }

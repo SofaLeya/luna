@@ -505,15 +505,18 @@ test('черновики снимаются общим восстановлен�
 test('сводка и отображения не выдают служебную интенсивность за факт', async ({ page }) => {
   await page.addInitScript(() => {
     window.__share = null;
+    window.__copied = null;
     navigator.share = data => { window.__share = data; return Promise.resolve(); };
+    navigator.clipboard.writeText = async text => { window.__copied = text; };
   });
   await page.goto('/index.html');
   await finishNatural(page, { last: '2026-12-25', mark: true });
   expect(await page.evaluate(() => Object.keys(S.autoPeriodDays || {}).sort())).toEqual(['2026-12-25', '2026-12-26', '2026-12-27']);
   await page.click('[data-tab=stats]');
-  await page.locator('[data-disclosure="stats-extra"] summary').click();
   await page.click('#exp2');
-  const unknown = await page.evaluate(() => window.__share && window.__share.text);
+  await expect(page.locator('#rep-preview')).toContainText('интенсивность не указана');
+  await page.click('#rep-export');
+  const unknown = await page.evaluate(() => window.__copied);
   expect(unknown).toContain('25.12-27.12: 3 дн., интенсивность не указана');
   expect(unknown).not.toContain('максимум');
 
@@ -548,10 +551,9 @@ test('сводка и отображения не выдают служебну�
   await expect(page.locator('.calendar-detail')).toContainText('интенсивность не указана');
 
   await page.click('[data-tab=stats]');
-  const extra = page.locator('[data-disclosure="stats-extra"]');
-  if (!(await extra.evaluate(el => el.open))) await extra.locator('summary').click();
   await page.click('#exp2');
-  const mixed = await page.evaluate(() => window.__share && window.__share.text);
+  await page.click('#rep-export');
+  const mixed = await page.evaluate(() => window.__copied);
   expect(mixed).toContain('25.12-27.12: 3 дн., максимум "слабо"');
   expect(mixed).not.toContain('максимум "средне"');
 });
