@@ -72,11 +72,4 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            export OLD_APK=/tmp/luna-apk/old.apk
-            export NEW_APK=/tmp/luna-apk/candidate/release/app-release.apk
-            export OLD_SHA256=3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87
-            export NEW_SHA256=cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c
-            export CERT_SHA256=a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5
-            export PAGES_BUILD=cd6dccdf58398b9d99d2853ade8134173f0950bc
-            python3 tools/install-over-device.py
+          script: OLD_APK=/tmp/luna-apk/old.apk NEW_APK=/tmp/luna-apk/candidate/release/app-release.apk OLD_SHA256=3f5290f5e0265dd3170bd3d2220fe716288df111f8160ffd32ce3e763983bb87 NEW_SHA256=cee0a411b7eb2240990325d2d6439eff819d7a116cf35d9dcdfbf885d332797c CERT_SHA256=a4da1002e31f62a6a231c9e586f82efb59d334dccfb5fedb18578220a168b1d5 PAGES_BUILD=cd6dccdf58398b9d99d2853ade8134173f0950bc python3 tools/install-over-device.py
