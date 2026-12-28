@@ -35,7 +35,19 @@ function storeHoldSet(on) {
   if (on) return storeWrite(STORE_HOLD, '1');
   return storeRemove(STORE_HOLD);
 }
-function storeGen() { return +(storeRead(STORE_GEN) || 0) || 0; }
+function storeGenRead() {
+  const got = storeProbe(STORE_GEN);
+  if (!got.readable) return { ok: false, gen: null };
+  if (got.value == null || got.value === '') return { ok: true, gen: 0 };
+  if (!/^\d+$/.test(got.value)) return { ok: false, gen: null };
+  const gen = +got.value;
+  if (!Number.isSafeInteger(gen)) return { ok: false, gen: null };
+  return { ok: true, gen };
+}
+function storeGen() {
+  const got = storeGenRead();
+  return got.ok ? got.gen : null;
+}
 function storeAbortSync() {
   if (typeof YD === 'undefined') return;
   YD.again = false;
@@ -44,23 +56,49 @@ function storeAbortSync() {
   YD.ac = null;
 }
 async function storeHaltSync() {
-  storeBump();
+  const bumped = storeBump();
   const pending = typeof YD !== 'undefined' && YD.inflight;
   if (pending) { try { await pending; } catch (e) {} }
+  return bumped;
 }
 function storeBump() {
-  const n = storeGen() + 1;
-  storeWrite(STORE_GEN, String(n));
+  const cur = storeGenRead();
+  if (!cur.ok) { storeAbortSync(); return false; }
+  const n = cur.gen + 1;
+  if (!storeWrite(STORE_GEN, String(n))) { storeAbortSync(); return false; }
+  const back = storeGenRead();
+  if (!back.ok || back.gen !== n) { storeAbortSync(); return false; }
   storeAbortSync();
-  storeAdoptGen();
-  return n;
+  return storeAdoptGen();
 }
 let STORE_TAB_GEN = null;
 function storeTabGen() { return STORE_TAB_GEN; }
-function storeBindTabGen() { STORE_TAB_GEN = storeGen(); }
-function storeAdoptGen() { STORE_TAB_GEN = storeGen(); }
-function storeTabStale() { return STORE_TAB_GEN != null && storeGen() !== STORE_TAB_GEN; }
-function storeSyncAlive(gen) { return !storeHold() && storeGen() === gen; }
+function storeBindTabGen() {
+  const got = storeGenRead();
+  STORE_TAB_GEN = got.ok ? got.gen : null;
+  return got.ok;
+}
+function storeAdoptGen() {
+  const got = storeGenRead();
+  if (!got.ok) { STORE_TAB_GEN = null; return false; }
+  STORE_TAB_GEN = got.gen;
+  return true;
+}
+function storeTabStale() {
+  if (STORE_TAB_GEN == null) return true;
+  const got = storeGenRead();
+  if (!got.ok) return true;
+  return got.gen !== STORE_TAB_GEN;
+}
+function storeSyncAlive(gen) {
+  if (storeHold()) return false;
+  const got = storeGenRead();
+  return got.ok && got.gen === gen;
+}
+function storeGenReady() {
+  const got = storeGenRead();
+  return got.ok && STORE_TAB_GEN != null && got.gen === STORE_TAB_GEN;
+}
 
 function storeLooksObject(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
 function storeDateOk(k) {
@@ -596,7 +634,10 @@ function storeRestoreStorage(prev) {
 }
 
 async function storeApplyBackup(data) {
-  if (typeof storeHaltSync === 'function') await storeHaltSync();
+  if (typeof storeHaltSync === 'function') {
+    const halted = await storeHaltSync();
+    if (!halted) return { ok: false, err: 'Не удалось подтвердить поколение профиля. Данные не изменены.' };
+  }
   const prev = storeCapturePrev();
   if (prev.nativeErr) return { ok: false, err: 'Не удалось прочитать хранилище Android. Данные не изменены.' };
   if (!storeSnapPre()) return { ok: false, err: 'Не удалось записать снимок перед заменой. Данные не изменены.' };
@@ -614,11 +655,18 @@ async function storeApplyBackup(data) {
 }
 
 async function storeWipeLocal() {
-  if (typeof storeHaltSync === 'function') await storeHaltSync();
+  const gen0 = storeGenRead();
+  if (!gen0.ok) return { ok: false, err: 'Не удалось прочитать поколение профиля. Стирание отменено.' };
+  if (typeof storeHaltSync === 'function') {
+    const halted = await storeHaltSync();
+    if (!halted) return { ok: false, err: 'Не удалось подтвердить поколение профиля. Стирание отменено.' };
+  }
   const prev = storeCapturePrev();
   if (!storeHoldSet(true)) return { ok: false, err: 'Не удалось поставить паузу синхронизации. Стирание отменено.' };
-  storeBump();
-  storeAdoptGen();
+  if (!storeGenReady()) {
+    storeHoldSet(prev.hold);
+    return { ok: false, err: 'Не удалось подтвердить поколение профиля. Стирание отменено.' };
+  }
   if (!storeSnapPre()) {
     storeHoldSet(prev.hold);
     return { ok: false, err: 'Не удалось сохранить снимок. Стирание отменено.' };
@@ -704,11 +752,14 @@ function storeShareWipeHint() {
 }
 
 async function storeWipeAllLocal() {
-  if (typeof storeHaltSync === 'function') await storeHaltSync();
-  storeAdoptGen();
+  const gen0 = storeGenRead();
+  if (!gen0.ok) return { ok: false, left: storeLocalLeft(), unverified: ['поколение профиля'], err: 'Не удалось прочитать поколение профиля. Удаление не начато.' };
+  if (typeof storeHaltSync === 'function') {
+    const halted = await storeHaltSync();
+    if (!halted) return { ok: false, left: storeLocalLeft(), unverified: ['поколение профиля'], err: 'Не удалось подтвердить поколение профиля. Удаление не начато.' };
+  }
   if (!storeHoldSet(true)) return { ok: false, left: storeLocalLeft(), unverified: [], err: 'Не удалось поставить паузу синхронизации. Удаление не начато.' };
-  storeBump();
-  storeAdoptGen();
+  if (!storeGenReady()) return { ok: false, left: storeLocalLeft(), unverified: ['поколение профиля'], err: 'Не удалось подтвердить поколение профиля. Удаление не начато.' };
   if (typeof YD !== 'undefined') { YD.st = ''; YD.msg = ''; YD.needConfirm = false; YD.busy = false; }
   if (typeof pillBridge !== 'undefined' && pillBridge) {
     try { pillRequest('clear'); }
@@ -749,7 +800,7 @@ function storeBindTabs() {
   window.__lunaStoreTabs = 1;
   storeBindTabGen();
   window.addEventListener('storage', event => {
-    if (event.key === STORE_GEN && storeTabStale()) location.reload();
+    if (event.key === STORE_GEN && (!storeGenRead().ok || storeTabStale())) location.reload();
     if (event.key === 'luna-v1' && event.newValue == null && typeof S !== 'undefined' && S.setup) location.reload();
   });
 }
@@ -759,7 +810,8 @@ async function storeWipeDisk() {
   if (typeof ydOn !== 'function' || !ydOn()) return { ok: false, err: 'Яндекс Диск не подключён.' };
   const prevHold = storeHold();
   if (!storeHoldSet(true)) return { ok: false, err: 'Не удалось поставить паузу синхронизации. Диск не тронут.' };
-  await storeHaltSync();
+  const halted = await storeHaltSync();
+  if (!halted) return { ok: false, err: 'Не удалось подтвердить поколение профиля. Диск не тронут.' };
   try {
     await ydReq('DELETE', YD.api + '?permanently=true&path=' + encodeURIComponent(YD.file)).then(r => { if (r.status !== 404) ydOk(r); });
     const r = await ydReq('GET', YD.api + '?limit=200&fields=_embedded.items.name,_embedded.items.path&path=' + encodeURIComponent(YD.dir));

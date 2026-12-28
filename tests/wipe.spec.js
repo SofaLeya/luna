@@ -461,3 +461,158 @@ test('старая APK без clearShareCache заранее предупреж�
   expect(wiped.ok).toBeFalsy();
   expect((wiped.left || []).join(' ')).toMatch(/экспорта/);
 });
+
+async function blockGenWrite(page, next) {
+  await page.evaluate(n => {
+    const orig = localStorage.setItem.bind(localStorage);
+    window.__origSetItem = orig;
+    localStorage.setItem = (k, v) => {
+      if (k === 'luna-sync-gen' && (n == null || String(v) === String(n))) throw new DOMException('quota', 'QuotaExceededError');
+      return orig(k, v);
+    };
+  }, next);
+}
+async function unblockGenWrite(page) {
+  await page.evaluate(() => { if (window.__origSetItem) localStorage.setItem = window.__origSetItem; });
+}
+
+for (const kind of ['local', 'all']) {
+  test(`отказ записи поколения отменяет wipe ${kind} и оставляет профиль`, async ({ page }) => {
+    const { disk, fake } = fakeDisk();
+    await page.route('**/*', fake);
+    await setup(page);
+    await seedCopies(page);
+    await ev(page, `YD.cid='x';ydSet({tok:'t'});localStorage.setItem('luna-sync-hold','1');localStorage.setItem('luna-sync-gen','9');storeBindTabGen()`);
+    const before = await keysLeft(page);
+    await blockGenWrite(page, 10);
+    await openSecurity(page);
+    await page.click(kind === 'all' ? '#rs-all' : '#rs-local');
+    await page.click('#cy');
+    await expect(page.locator('.toast')).toContainText(/поколен/);
+    await expect(page.locator('.hero')).toBeVisible();
+    expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('синтетика');
+    expect(await ev(page, `localStorage.getItem('luna-sync-gen')`)).toBe('9');
+    expect(await ev(page, `localStorage.getItem('luna-v1')`)).toBeTruthy();
+    expect(await ev(page, `localStorage.getItem('luna-pin')`)).toBe('pin-hash');
+    expect(await ev(page, `!!localStorage.getItem('luna-snap-pre')`)).toBeTruthy();
+    const left = await keysLeft(page);
+    for (const key of WIPE_KEYS) expect(left[key], key).toBe(before[key]);
+    expect(disk.deletes).toBe(0);
+    await unblockGenWrite(page);
+    const retry = await ev(page, kind === 'all' ? `storeWipeAllLocal()` : `storeWipeLocal()`);
+    expect(retry.ok).toBeTruthy();
+    expect(await ev(page, `localStorage.getItem('luna-v1')`)).toBeNull();
+    expect(+await ev(page, `localStorage.getItem('luna-sync-gen')`)).toBeGreaterThan(9);
+    expect(disk.deletes).toBe(0);
+  });
+}
+
+test('ошибка чтения поколения не считается нулём и отменяет оба wipe', async ({ page }) => {
+  await setup(page);
+  await seedCopies(page);
+  await ev(page, `localStorage.setItem('luna-sync-gen','9');storeBindTabGen()`);
+  const probe = await page.evaluate(() => {
+    const origGet = localStorage.getItem.bind(localStorage);
+    localStorage.getItem = k => { if (k === 'luna-sync-gen') throw new DOMException('denied', 'SecurityError'); return origGet(k); };
+    const out = { gen: storeGen(), read: storeGenRead(), stale: storeTabStale(), missingWouldBeZero: +(null || 0) || 0 };
+    localStorage.getItem = origGet;
+    localStorage.removeItem('luna-sync-gen');
+    out.legacy = storeGenRead();
+    localStorage.setItem('luna-sync-gen', '9');
+    storeBindTabGen();
+    return out;
+  });
+  expect(probe.gen).toBeNull();
+  expect(probe.read.ok).toBeFalsy();
+  expect(probe.stale).toBeTruthy();
+  expect(probe.missingWouldBeZero).toBe(0);
+  expect(probe.legacy).toEqual({ ok: true, gen: 0 });
+
+  const wipedLocal = await page.evaluate(async () => {
+    const origGet = localStorage.getItem.bind(localStorage);
+    localStorage.getItem = k => { if (k === 'luna-sync-gen') throw new DOMException('denied', 'SecurityError'); return origGet(k); };
+    const r = await storeWipeLocal();
+    localStorage.getItem = origGet;
+    return r;
+  });
+  expect(wipedLocal.ok).toBeFalsy();
+  expect(wipedLocal.err).toMatch(/прочитать поколение|подтвердить поколение/);
+  expect(await ev(page, `localStorage.getItem('luna-v1')`)).toBeTruthy();
+  expect(await ev(page, `S.days['2026-11-10'].note`)).toBe('синтетика');
+
+  const wipedAll = await page.evaluate(async () => {
+    const origGet = localStorage.getItem.bind(localStorage);
+    localStorage.getItem = k => { if (k === 'luna-sync-gen') throw new DOMException('denied', 'SecurityError'); return origGet(k); };
+    const r = await storeWipeAllLocal();
+    localStorage.getItem = origGet;
+    return r;
+  });
+  expect(wipedAll.ok).toBeFalsy();
+  expect(wipedAll.unverified).toContain('поколение профиля');
+  expect(await ev(page, `localStorage.getItem('luna-pin')`)).toBe('pin-hash');
+  expect(await ev(page, `!!localStorage.getItem('luna-snap-pre')`)).toBeTruthy();
+});
+
+test('две вкладки с новым профилем: старая не пишет OLD даже при задержанных storage events', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'OLD'};save();localStorage.setItem('luna-sync-hold','1');localStorage.setItem('luna-sync-gen','9');storeBindTabGen()`);
+  const stale = await page.context().newPage();
+  await stale.addInitScript(() => {
+    window.addEventListener('storage', e => { e.stopImmediatePropagation(); }, true);
+  });
+  await stale.goto('/index.html');
+  await expect(stale.locator('.hero')).toBeVisible();
+  await stale.evaluate(() => { storeBindTabGen(); });
+  expect(await stale.evaluate(() => storeTabGen())).toBe(9);
+  await wipeViaUi(page, 'all');
+  expect(+await ev(page, `localStorage.getItem('luna-sync-gen')`)).toBeGreaterThan(9);
+  if (await page.evaluate(() => document.querySelector('#setup-start'))) {
+    await finishPill(page, { day: 2, prev: false });
+  }
+  await writeDay(page, 'NEW');
+  const staleWrite = await stale.evaluate(() => {
+    const before = { tab: storeTabGen(), gen: storeGen(), stale: storeTabStale() };
+    S.days['2026-11-10'] = { note: 'OLD-OVERWRITE', flow: 3 };
+    const saved = save();
+    draftWrite({ kind: 'day', id: '2026-11-10', dd: { note: 'OLD-DRAFT' } });
+    return { before, saved, draft: localStorage.getItem('luna-draft'), key: localStorage.getItem('luna-v1') };
+  });
+  expect(staleWrite.before.stale).toBeTruthy();
+  expect(staleWrite.saved).toBeFalsy();
+  const saved = JSON.parse(await ev(page, `localStorage.getItem('luna-v1')`));
+  expect(saved.days[await ev(page, `today()`)].note).toBe('NEW');
+  expect(saved.days['2026-11-10']).toBeFalsy();
+  expect(staleWrite.draft || '').not.toContain('OLD-DRAFT');
+  await stale.close();
+});
+
+test('после отказа записи поколения старая вкладка не затирает новый профиль', async ({ page }) => {
+  await setup(page);
+  await ev(page, `S.days['2026-11-10']={note:'OLD'};save();localStorage.setItem('luna-sync-hold','1');localStorage.setItem('luna-sync-gen','9');storeBindTabGen()`);
+  const stale = await page.context().newPage();
+  await stale.addInitScript(() => {
+    window.addEventListener('storage', e => { e.stopImmediatePropagation(); }, true);
+  });
+  await stale.goto('/index.html');
+  await expect(stale.locator('.hero')).toBeVisible();
+  await blockGenWrite(page, 10);
+  const wiped = await ev(page, `storeWipeAllLocal()`);
+  expect(wiped.ok).toBeFalsy();
+  expect(await ev(page, `localStorage.getItem('luna-v1')`)).toContain('OLD');
+  expect(await ev(page, `localStorage.getItem('luna-sync-gen')`)).toBe('9');
+  await unblockGenWrite(page);
+  const retry = await ev(page, `storeWipeAllLocal()`);
+  expect(retry.ok).toBeTruthy();
+  await page.reload();
+  await finishPill(page, { day: 2, prev: false });
+  await writeDay(page, 'NEW');
+  const staleWrite = await stale.evaluate(() => {
+    S.days['2026-11-10'] = { note: 'OLD-OVERWRITE', flow: 3 };
+    return { saved: save(), stale: storeTabStale(), gen: localStorage.getItem('luna-sync-gen') };
+  });
+  expect(staleWrite.saved).toBeFalsy();
+  const saved = JSON.parse(await ev(page, `localStorage.getItem('luna-v1')`));
+  expect(saved.days[await ev(page, `today()`)].note).toBe('NEW');
+  expect(saved.days['2026-11-10']).toBeFalsy();
+  await stale.close();
+});
