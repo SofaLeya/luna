@@ -1462,6 +1462,13 @@ function openSettings(){
 }
 
 const setupW={step:'start',mode:'',name:'',preset:'',time:'',day:'',prev:false,last:'',unknown:false,mark:false,holdStart:false};
+function setupReminderHint(){
+  const a=notifAccess();
+  if(a.browser)return 'Время сохранится в дневнике. Напоминания работают в приложении для Android.';
+  if(!a.perm&&typeof AndroidApp.askNotifications==='function')return 'Нажми «Начать», и Луна попросит разрешить уведомления. Можно отказаться.';
+  if(!a.perm||!a.channel)return 'Уведомления выключены. Время всё равно сохранится.';
+  return '';
+}
 function setupView(){
   if(setupW.step==='start'&&!setupW.holdStart&&Object.keys(S.days||{}).length)setupW.step='mode';
   const w=setupW, back=w.step!=='start'?`<button class="btn" id="setup-back" type="button">Назад</button>`:'';
@@ -1489,6 +1496,7 @@ function setupView(){
     <div class="setup-actions">${back}<button class="btn main" id="setup-next">Далее</button></div>`;
   else body=`<h2 style="margin:0 0 10px">Время и номер</h2>
     <label class="f" for="pt">Во сколько пьёшь?</label><input id="pt" type="time" value="${esc(w.time)}">
+    <div class="dim sm" id="setup-reminder-hint">${setupReminderHint()}</div>
     <label class="f" for="pd">Какую по счёту таблетку пьёшь сегодня?</label><input id="pd" type="number" min="1" step="1" inputmode="numeric" value="${esc(w.day)}">
     <label class="row" style="margin-top:12px;gap:10px;font-size:15px"><input type="checkbox" id="prev" ${w.prev?'checked':''} style="width:20px;height:20px"> Предыдущие таблетки этой пачки выпиты</label>
     <div class="dim sm">Время прошлых приёмов не подставляется: отметка будет без точного часа.</div>
@@ -1550,7 +1558,12 @@ function finishSetup(opts){
     const x=PRESETS.find(z=>z.id===w.preset);if(!x){toast('Выбери схему');return}
     const day=Number(w.day);
     if(!Number.isInteger(day)||day<1||day>x.active+x.inactive){toast('Укажи целый номер таблетки в пределах схемы');return}
+    const access=notifAccess();
+    const ask=!access.browser&&!access.perm&&typeof AndroidApp.askNotifications==='function';
     if(!commitS(()=>{
+      // The setup decision is saved atomically with the time, before invoking Android.
+      // Do not prompt again on the next launch, even if permission was declined.
+      if(APP)S.nfAsked=1;
       S.mode='pill';
       const p=P();p.name=w.name.trim();
       Object.assign(p,{preset:x.id,active:x.active,inactive:x.inactive,type:x.type});p.time=w.time;
@@ -1559,6 +1572,7 @@ function finishSetup(opts){
       if($('#cauto'))S.cyc.auto=$('#cauto').checked;
       S.setup=true;S.since=S.since||today();
     }))return;
+    if(ask){try{AndroidApp.askNotifications()}catch(e){toast('Время сохранено. Разрешение на уведомления можно дать в настройках.')}}
   }else{
     if(!unknown&&!w.last){toast('Укажи дату или выбери «Не помню»');return}
     if(!unknown&&w.last>today()){toast('Дата не позже сегодня');return}

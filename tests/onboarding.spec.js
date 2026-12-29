@@ -583,3 +583,37 @@ test('импорт Мой календарь маркирует только н�
   expect(await page.evaluate(k => S.days[k].flow, keep)).toBe(4);
   expect(await page.evaluate(k => !!(S.autoPeriodDays || {})[k], keep)).toBeFalsy();
 });
+
+for(const state of ['grant','deny','already','channel','browser']){
+  test('разрешение на шаге времени КОК: '+state, async({page})=>{
+    if(state!=='browser')await page.addInitScript(state=>{
+      window.AndroidApp={
+        setSchedule(){},setBars(){},
+        notificationsPermissionAllowed:()=>state==='already'||state==='channel'||sessionStorage.getItem('granted')==='1',
+        notificationChannelAllowed:()=>state!=='channel',
+        notificationsAllowed:()=>AndroidApp.notificationsPermissionAllowed()&&AndroidApp.notificationChannelAllowed(),
+        askNotifications(){
+          sessionStorage.setItem('calls',String(1+Number(sessionStorage.getItem('calls'))));
+          if(state==='grant')sessionStorage.setItem('granted','1');
+          return false; // native result describes permission before the OS dialog
+        }
+      };
+    },state);
+    await page.goto('/index.html');
+    await page.click('#setup-start');await page.click('[data-m="pill"]');await page.click('#setup-next');
+    await page.fill('#pn','Тест');await page.selectOption('#ps','21p7');await page.click('#setup-next');
+    await page.fill('#pt','19:00');await page.fill('#pt','20:00');
+    await page.click('#go'); // incomplete form, do not request permission
+    expect(await page.evaluate(()=>sessionStorage.getItem('calls'))).toBe(null);
+    const hint=page.locator('#setup-reminder-hint');
+    if(state==='grant'||state==='deny')await expect(hint).toContainText('Можно отказаться');
+    if(state==='browser')await expect(hint).toContainText('для Android');
+    if(state==='channel')await expect(hint).toContainText('выключены');
+    await page.fill('#pd','2');await page.click('#go');
+    const expected=['grant','deny'].includes(state)?1:0;
+    expect(await page.evaluate(()=>Number(sessionStorage.getItem('calls')))).toBe(expected);
+    await page.reload();
+    await expect(page.locator('.hero')).toBeVisible();
+    expect(await page.evaluate(()=>[S.setup,P().time,Number(sessionStorage.getItem('calls'))])).toEqual([true,'20:00',expected]);
+  });
+}
