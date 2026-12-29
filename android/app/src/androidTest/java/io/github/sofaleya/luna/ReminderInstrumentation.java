@@ -68,7 +68,7 @@ public class ReminderInstrumentation extends Instrumentation {
             : "items:[{id:'p'+today(),target:doseTarget(today()),at:Date.now()-1}]";
         String reply = evaluate(web,"pillRequest('save',{state:JSON.stringify(S),eligible:{[doseTarget(today())]:today()},"+
             items+",acknowledged:[]})");
-        if (reply == null || !new org.json.JSONObject(reply).keySet().isEmpty())
+        if (reply == null || new org.json.JSONObject(reply).length() != 0)
             throw new AssertionError("Reminder fixture was not accepted: "+reply);
         return target;
     }
