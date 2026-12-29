@@ -111,6 +111,10 @@ jobs:
             adb install android/app/build/outputs/apk/debug/app-debug.apk
             adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell pm grant io.github.sofaleya.luna android.permission.POST_NOTIFICATIONS
+            # This real-delivery test has a short deadline. Fresh API 35 installs
+            # lack exact-alarm access by default; the inexact fallback is covered
+            # separately by ReminderTimeTest, without a timing guarantee.
+            adb shell appops set io.github.sofaleya.luna SCHEDULE_EXACT_ALARM allow
             python3 android/tests/reminder-device.py
             python3 android/tests/privacy-device.py
             # Instrumentation wraps the production MainActivity WebViewClient
