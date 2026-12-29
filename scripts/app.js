@@ -1286,7 +1286,7 @@ function openSettings(){
       <div class="dim sm" style="margin-top:6px">Удаляет дневник, снимки, карантин, черновики, PIN и данные напоминаний на этом устройстве. Восстановить их из приложения будет нельзя.${typeof storeShareWipeHint==='function'?storeShareWipeHint():''}</div>
       <button class="btn small danger" id="rs-disk" style="margin-top:8px">Стереть данные на Яндекс Диске</button>
       <div class="dim sm" style="margin-top:6px">Это разные действия. Стирание на устройстве не удаляет Диск, и наоборот. Скачанные вами файлы и копии в сети Луна не удаляет.</div>`)}
-    ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Дневник по умолчанию хранится на устройстве. Яндекс Диск подключается по желанию и синхронизирует полный профиль. Медицинских выводов приложение не делает.</p>'}`)}
+    ${setCard('about','info','О приложении',aboutHint(),`<button class="linkbtn" id="settings-help" style="margin:0">Подсказки по приложению</button><a class="linkbtn" href="privacy.html" id="settings-privacy" style="display:flex;align-items:center;min-height:44px;margin:0">Политика конфиденциальности</a>${APP?apkBlock():'<p class="dim sm" style="margin:8px 0 0">Дневник по умолчанию хранится на устройстве. Яндекс Диск подключается по желанию и синхронизирует полный профиль. Медицинских выводов приложение не делает.</p>'}`)}
   </div>`;
   sheet(html,(sh,close)=>{
     sh.classList.add('settings-sheet');
@@ -1502,6 +1502,7 @@ function setupView(){
     <div class="dim sm">Время прошлых приёмов не подставляется: отметка будет без точного часа.</div>
     <div class="setup-actions">${back}<button class="btn main" id="go">Начать</button></div>`;
   return `<header><h1><span>☾</span> Луна</h1></header><div class="card" id="setup-card">${body}</div>
+  <a class="linkbtn" href="privacy.html" id="setup-privacy" style="display:flex;align-items:center;justify-content:center;min-height:44px;margin:0 12px">Политика конфиденциальности</a>
   ${w.step==='start'&&YD.cid?`<div class="card" style="text-align:center"><div class="mut sm">Уже пользуешься Луной на другом устройстве?</div>${ydOn()?`<div class="sm" style="margin-top:6px">${YD.st==='err'?esc(YD.msg):'Загружаю данные из Яндекс Диска…'}</div>`:'<button class="btn small" id="ydin" style="margin-top:8px">Войти через Яндекс</button>'}</div>`:''}`;
 }
 function bindSetup(){

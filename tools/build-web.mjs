@@ -9,7 +9,7 @@ const out = resolve(dest);
 if (out === root || !relative(root, out)) throw new Error('Output must be separate');
 await mkdir(out, { recursive: false });
 const icons = (await readdir(root)).filter(name => /^icon-.*\.png$/.test(name));
-for (const name of ['index.html','manifest.webmanifest','sw.js', ...icons, 'assets','scripts','styles']) await cp(join(root,name),join(out,name),{recursive:true});
+for (const name of ['index.html','privacy.html','manifest.webmanifest','sw.js', ...icons, 'assets','scripts','styles']) await cp(join(root,name),join(out,name),{recursive:true});
 try { await cp(join(root,'.well-known'),join(out,'.well-known'),{recursive:true}); } catch (e) { if(e.code !== 'ENOENT') throw e; }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const sri = async path => 'sha256-'+createHash('sha256').update(await readFile(join(out,path))).digest('base64');

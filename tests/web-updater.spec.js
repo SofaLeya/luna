@@ -17,7 +17,7 @@ test.beforeAll(async()=>{
   for(const name of ['A','B','C']){
     const source=join(tmp,name+'-source'), target=join(tmp,name);
     await mkdir(source);
-    for(const entry of ['index.html','sw.js','manifest.webmanifest','assets','scripts','styles','tools',...(await readdir(ROOT)).filter(n=>/^icon-.*\.png$/.test(n))])await cp(join(ROOT,entry),join(source,entry),{recursive:true});
+    for(const entry of ['index.html','privacy.html','sw.js','manifest.webmanifest','assets','scripts','styles','tools',...(await readdir(ROOT)).filter(n=>/^icon-.*\.png$/.test(n))])await cp(join(ROOT,entry),join(source,entry),{recursive:true});
     const js=join(source,'scripts/app.js');
     await writeFile(js,(await readFile(js,'utf8'))+`\nwindow.__fixtureBuild='${name}';\n`);
     const calendar=join(source,'scripts/calendar.js');
@@ -76,6 +76,7 @@ test('Pages manifest hashes the full stamped shell, including late scripts and a
   for(const name of ['A','B']){
     const root=builds[name],raw=await readFile(join(root,'shell-manifest-'+SHA[name]+'.json'));
     const manifest=JSON.parse(raw);
+    expect(await readFile(join(root,'privacy.html'),'utf8')).toBe(await readFile(join(ROOT,'privacy.html'),'utf8'));
     expect(manifest.build).toBe(SHA[name]);
     expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(['index.html','scripts/start.js','scripts/store.js','scripts/app.js','assets/pets/pixel_dragon.webp','assets/sky/moon.webp']));
     const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
